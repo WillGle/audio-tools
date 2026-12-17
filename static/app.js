@@ -536,6 +536,27 @@ function setView(view) {
 /* --------------------------------------------------------------------------
  * Quality view
  * ------------------------------------------------------------------------ */
+function libraryFolderOptions() {
+  const folders = new Set();
+  for (const track of (state.library && state.library.tracks) || []) {
+    const parts = track.path.split('/').slice(0, -1);
+    let current = '';
+    for (const part of parts) {
+      current = current ? `${current}/${part}` : part;
+      folders.add(current);
+    }
+  }
+  return Array.from(folders)
+    .sort((a, b) => a.localeCompare(b, 'vi'))
+    .slice(0, 300)
+    .map((folder) => `<option value="${esc(folder)}"></option>`)
+    .join('');
+}
+
+function rootPath() {
+  return (state.status && state.status.root_directory) || (state.library && state.library.root) || '';
+}
+
 function qualityFilterChipsHtml(counts) {
   return QUALITY_CARDS.map((card) => `
     <button type="button" class="chip" data-action="quality-filter" data-filter="${card.key}"
@@ -544,22 +565,31 @@ function qualityFilterChipsHtml(counts) {
     </button>`).join('');
 }
 
+function scanScopeLabel(folder) {
+  const value = (folder || '').trim();
+  return value ? value : 'toàn bộ kho';
+}
+
 function renderQualityView() {
   const lib = state.library;
   const stats = (lib && lib.stats) || { quality: {}, total_tracks: 0 };
   const counts = { all: stats.total_tracks || 0, ...(stats.quality || {}) };
   const active = state.job && isActiveJob(state.job.status);
+  const root = rootPath();
   $('#view').innerHTML = `
     <div class="page-head">
       <div>
         <h1>Kiểm tra chất lượng</h1>
-        <p class="page-sub">Đo phổ, phát hiện upscale/padding bit và phân loại lossless/lossy. Kết quả lưu theo tệp; tệp đã sắp xếp vẫn giữ kết quả.</p>
+        <p class="page-sub">Đo phổ, phát hiện upscale/padding bit và phân loại lossless/lossy. Chọn thư mục cần quét hoặc để trống để quét toàn bộ kho.</p>
       </div>
     </div>
 
     <section class="wt-surface scan-panel" aria-labelledby="scan-title">
       <div class="scan-head">
-        <h2 id="scan-title">Quét chất lượng</h2>
+        <div class="scan-head-copy">
+          <h2 id="scan-title">Quét chất lượng</h2>
+          <p class="field-help">Kho nhạc: <span class="mono">${esc(root || '—')}</span></p>
+        </div>
         <span id="scan-status-badge">${state.job ? jobStatusBadge(state.job.status) : '<span class="wt-meta">Chưa có lượt quét</span>'}</span>
       </div>
       <div class="scan-bar">
@@ -572,8 +602,9 @@ function renderQualityView() {
           </select>
         </label>
         <label class="field field-compact scan-folder-field">
-          <span>Thư mục (tuỳ chọn)</span>
-          <input id="quality-folder" type="text" value="${esc(state.qualityFolder)}" placeholder="Để trống để quét toàn bộ kho">
+          <span>Thư mục cần quét</span>
+          <input id="quality-folder" type="text" list="vault-folder-list" value="${esc(state.qualityFolder)}" placeholder="Trống = toàn bộ kho, hoặc /duong/dan/thu-muc">
+          <datalist id="vault-folder-list">${libraryFolderOptions()}</datalist>
         </label>
         <label class="field field-compact field-narrow">
           <span>Song song</span>
@@ -587,6 +618,7 @@ function renderQualityView() {
           </button>
         </div>
       </div>
+      <p class="field-help">Nhập đường dẫn tuyệt đối trong kho hoặc đường dẫn tương đối (ví dụ <span class="mono">Downloads</span>); quét cả thư mục con. Phạm vi: <strong id="quality-scope-preview">${esc(scanScopeLabel(state.qualityFolder))}</strong></p>
       <div id="job-slot"></div>
     </section>
 
@@ -627,6 +659,7 @@ function qualityJobCardHtml(job) {
         <div class="row">
           ${jobStatusBadge(job.status)}
           <span class="wt-meta">${done}/${total || '?'} tệp · ${job.errors || 0} lỗi${job.message ? ` · ${esc(job.message)}` : ''}</span>
+          <span class="wt-meta">· Phạm vi: ${esc(scanScopeLabel(job.options && job.options.folder))}</span>
         </div>
         <div class="row">
           ${active ? `<button class="wt-button wt-small" type="button" data-action="cancel-job" data-job-id="${esc(job.id)}">Huỷ lượt quét</button>` : ''}
@@ -994,8 +1027,11 @@ function renderOrganizeView() {
       <aside class="organize-side stack">
         <section class="wt-surface card-pad">
           <form id="organize-form" class="stack">
-            <label class="field"><span>Thư mục tải mới (tuỳ chọn)</span>
-              <input id="organize-folder" type="text" value="${esc(state.organizeFolder)}" placeholder="Ví dụ Downloads; trống = toàn bộ kho">
+            <p class="field-help">Kho nhạc: <span class="mono">${esc(rootPath() || '—')}</span></p>
+            <label class="field"><span>Thư mục cần sắp xếp (tuỳ chọn)</span>
+              <input id="organize-folder" type="text" list="vault-folder-list" value="${esc(state.organizeFolder)}" placeholder="Trống = toàn bộ kho, hoặc /duong/dan/thu-muc">
+              <datalist id="vault-folder-list">${libraryFolderOptions()}</datalist>
+              <span class="field-help">Nhập đường dẫn tuyệt đối trong kho hoặc tương đối; quét cả thư mục con.</span>
             </label>
             <label class="field"><span>Mẫu tên file</span>
               <input id="organize-format" type="text" value="${esc(state.organizeFormat)}" list="organize-formats" maxlength="240" required>
@@ -1919,6 +1955,8 @@ function bindEvents() {
       state.organizeFormat = value;
     } else if (id === 'quality-folder') {
       state.qualityFolder = value;
+      const preview = $('#quality-scope-preview');
+      if (preview) preview.textContent = scanScopeLabel(value);
     } else if (id === 'settings-server-url') {
       ensureSettingsDraft().server_url = value;
     } else if (id === 'settings-username') {

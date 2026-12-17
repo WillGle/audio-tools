@@ -76,6 +76,20 @@ def test_edit_filename_keeps_album_folder_and_checks_conflict(audio_library, tmp
     assert plan['items'][0]['status'] == 'READY'
 
 
+def test_absolute_folder_path_inside_vault_is_accepted(audio_library, tmp_path):
+    root, manifest = audio_library
+    source = root / manifest['valid_cd']['path']
+    downloads = tmp_path / 'Downloads'
+    make_track(source, downloads / '01.flac', title='Một', artist='Solo',
+               album='Album', tracknumber='1')
+    plan = metadata_plan(tmp_path, str(downloads))
+    assert plan['counts']['READY'] == 1
+    assert plan['items'][0]['dest_path'] == 'Solo/Album/01 - Một.flac'
+    from core.audio_scoring.service import AnalysisService
+    service = AnalysisService(tmp_path, tmp_path / 'cache.sqlite')
+    assert service.resolve(str(downloads), directory=True) == downloads.resolve()
+
+
 def test_library_scan_groups_collaboration_album_and_reads_tags(audio_library, tmp_path):
     root, manifest = audio_library
     source = root / manifest['valid_cd']['path']

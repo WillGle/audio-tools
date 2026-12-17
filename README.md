@@ -98,7 +98,7 @@ Use [deploy/audio-tools.service](deploy/audio-tools.service) and [deploy/audio-t
 
 ## Quality checks
 
-The default screen is **Kiểm tra**. Choose a mode (`FAST`, `BALANCED`, or `DEEP`), optional folder, and concurrency in the compact scan bar, then click **Bắt đầu quét**. Filter chips show counts for each verdict group; the file table sits directly below. Results are cached in SQLite by file content and engine version. When a file is moved by the organizer, its saved result follows the new path.
+The default screen is **Kiểm tra**. The current music root is shown above the scan bar. Choose a mode (`FAST`, `BALANCED`, or `DEEP`), optional folder, and concurrency, then click **Bắt đầu quét**. The folder field accepts a relative path inside the library (for example `Downloads`) or an absolute path inside the library (for example `/srv/music/Downloads`); leave it empty to scan the whole library. Subfolders are included, and existing folders are suggested while typing. Filter chips show counts for each verdict group; the file table sits directly below. Results are cached in SQLite by file content and engine version. When a file is moved by the organizer, its saved result follows the new path.
 
 Result groups:
 
@@ -111,7 +111,7 @@ See [docs/audio-scoring-methodology.md](docs/audio-scoring-methodology.md) for t
 
 ## Album organizer
 
-Open **Sắp xếp**. The left side panel holds the folder field, filename pattern (`{track} - {title}` by default), preview button, and plan summary. Click **Đọc metadata & xem trước** to build the plan in the right panel.
+Open **Sắp xếp**. The left side panel shows the current music root and holds the folder field, filename pattern (`{track} - {title}` by default), preview button, and plan summary. The folder field accepts a relative path inside the library or an absolute path inside the library; leave it empty for the whole library. Click **Đọc metadata & xem trước** to build the plan in the right panel.
 
 Destination layout:
 

@@ -821,10 +821,20 @@ p {
   gap: var(--space-2);
 }
 
+.scan-head-copy {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
 .scan-head h2 {
   font-size: var(--text-sm);
   font-weight: 650;
   color: var(--muted);
+}
+
+.scan-head .field-help {
+  overflow-wrap: anywhere;
 }
 
 .scan-bar {
