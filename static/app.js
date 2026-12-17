@@ -19,6 +19,7 @@ const state = {
   libraryMode: 'albums',
   libraryFilter: 'all',
   librarySearch: '',
+  libraryUnassignedLimit: 12,
   libraryScroll: 0,
   albumId: null,
 
@@ -51,11 +52,17 @@ const state = {
   organizeRecognition: null,
   organizeBatch: null,
 
+  drawerOpen: false,
   trackPath: null,
   trackDetail: null,
   drawerLoading: false,
   drawerError: null,
   drawerTab: 'overview',
+  drawerPickerSearch: '',
+  renameEditing: false,
+  renameDraft: '',
+  renameError: null,
+  renameSaving: false,
   trackBusy: false,
   spectrogramPath: null,
   spectrogramTitle: '',
@@ -628,6 +635,13 @@ function updateSidebar() {
       pill.title = shortLabel;
     }
   }
+  const toolsBtn = $('#nav-tools');
+  if (toolsBtn) {
+    toolsBtn.setAttribute('aria-expanded', String(state.drawerOpen));
+    const label = state.drawerOpen ? 'Đóng công cụ bài hát' : 'Mở công cụ bài hát: nghe, đổi tên, sửa metadata';
+    toolsBtn.setAttribute('aria-label', label);
+    toolsBtn.title = state.trackPath ? `Công cụ bài hát · ${(state.trackMap.get(state.trackPath) || {}).title || ''}` : label;
+  }
   const vault = $('#vault-path');
   if (vault && state.status) {
     vault.textContent = state.status.root_directory || 'Kho nhạc';
@@ -641,7 +655,9 @@ function render() {
   const shell = $('#app-shell');
   const albumFocus = state.view === 'library' && Boolean(state.albumId);
   shell.classList.toggle('focus-mode', albumFocus);
-  shell.classList.toggle('drawer-open', Boolean(state.trackPath));
+  shell.classList.toggle('drawer-open', Boolean(state.drawerOpen));
+  const drawer = $('#track-drawer');
+  if (drawer) drawer.hidden = !state.drawerOpen;
   const view = $('#view');
   if (!view) return;
   if (state.view === 'quality') renderQualityView();
@@ -894,6 +910,10 @@ function renderQualityTable() {
 /* --------------------------------------------------------------------------
  * Library view
  * ------------------------------------------------------------------------ */
+function libraryTrackHaystack(track) {
+  return `${track.title || ''} ${track.artist || ''} ${track.album_artist || ''} ${track.album || ''} ${track.filename || ''} ${track.path || ''} ${track.format_label || ''}`.toLowerCase();
+}
+
 function filteredAlbums() {
   const albums = (state.library && state.library.albums) || [];
   const tracks = (state.library && state.library.tracks) || [];
@@ -902,15 +922,56 @@ function filteredAlbums() {
   if (state.libraryFilter !== 'all' || query) {
     for (const track of tracks) {
       if (!trackMatchesGroup(track, state.libraryFilter)) continue;
-      if (query) {
-        const haystack = `${track.title} ${track.artist} ${track.album_artist} ${track.album} ${track.filename} ${track.format_label}`.toLowerCase();
-        if (!haystack.includes(query)) continue;
-      }
+      if (query && !libraryTrackHaystack(track).includes(query)) continue;
       matchingPaths.add(track.path);
     }
   }
   if (state.libraryFilter === 'all' && !query) return albums;
   return albums.filter((album) => album.track_paths.some((p) => matchingPaths.has(p)));
+}
+
+function filteredUnassignedTracks() {
+  const tracks = (state.library && state.library.tracks) || [];
+  const query = state.librarySearch.trim().toLowerCase();
+  return tracks.filter((track) => !track.album_id
+    && trackMatchesGroup(track, state.libraryFilter)
+    && (!query || libraryTrackHaystack(track).includes(query)));
+}
+
+function unassignedTracksHtml(tracks) {
+  if (!tracks.length) return '';
+  const shown = tracks.slice(0, state.libraryUnassignedLimit);
+  const filtered = Boolean(state.librarySearch.trim()) || state.libraryFilter !== 'all';
+  const missingHtml = (track) => {
+    const flags = [];
+    if (track.has_title_tag === false) flags.push('<span class="badge tone-warn">Thiếu tên bài</span>');
+    if (track.has_artist_tag === false) flags.push('<span class="badge tone-warn">Thiếu nghệ sĩ</span>');
+    return flags.join('');
+  };
+  return `<section class="unassigned-section" aria-labelledby="unassigned-tracks-title">
+    <div>
+      <h3 id="unassigned-tracks-title">${filtered ? 'Tệp chưa gắn album phù hợp' : 'Chưa gắn album — thiếu metadata'} <span class="wt-meta">(${tracks.length} tệp)</span></h3>
+      <p class="field-help">Các tệp thiếu tên bài hoặc nghệ sĩ/album không được gom thành album ảo “Singles”. Bấm một tệp để mở sidebar công cụ: nghe thử, sửa metadata hoặc đổi tên.</p>
+    </div>
+    <div class="unassigned-list">
+      ${shown.map((track) => `<button type="button" class="unassigned-row" data-action="open-track" data-track-path="${esc(track.path)}">
+        <span class="unassigned-copy">
+          <span class="cell-title">${esc(track.title || track.filename)}</span>
+          <span class="cell-sub">${esc(track.artist || 'Chưa rõ nghệ sĩ')}${track.album ? ` · ${esc(track.album)}` : ''} · <span class="mono">${esc(track.path)}</span></span>
+          <span class="badge-row">${missingHtml(track)}</span>
+        </span>
+        <span class="unassigned-side">
+          <span class="wt-meta">${esc(track.format_label)}</span>
+          ${qualityBadge(track.quality)}
+          <span class="wt-meta">Mở công cụ →</span>
+        </span>
+      </button>`).join('')}
+    </div>
+    ${tracks.length > shown.length ? `<div class="row">
+      <button type="button" class="wt-button wt-small" data-action="show-more-unassigned">Hiển thị thêm ${Math.min(48, tracks.length - shown.length)} tệp</button>
+      <span class="wt-meta">Còn ${tracks.length - shown.length} tệp — dùng tìm kiếm để thu hẹp.</span>
+    </div>` : ''}
+  </section>`;
 }
 
 function libraryFilterChipsHtml() {
@@ -965,16 +1026,10 @@ function renderLibraryGrid() {
   const container = $('#library-grid-container');
   if (!container) return;
   const albums = filteredAlbums();
+  const unassigned = filteredUnassignedTracks();
   const count = $('#library-count');
-  if (count) count.textContent = `${albums.length} album`;
-  if (!albums.length) {
-    container.innerHTML = `<div class="empty-state">
-      <h3>Không có album phù hợp</h3>
-      <p>Thử xoá bộ lọc hoặc từ khoá tìm kiếm, hoặc làm mới thư viện nếu vừa thay đổi tệp.</p>
-    </div>`;
-    return;
-  }
-  container.innerHTML = `<div class="album-grid">${albums.map((album) => `
+  if (count) count.textContent = `${albums.length} album${unassigned.length ? ` · ${unassigned.length} tệp chưa gắn album` : ''}`;
+  const albumsHtml = albums.length ? `<div class="album-grid">${albums.map((album) => `
     <button type="button" class="album-card" data-action="open-album" data-album="${esc(album.id)}">
       ${coverHtml(album)}
       <span class="album-copy">
@@ -986,7 +1041,66 @@ function renderLibraryGrid() {
           ${albumQualityBadges(album)}
         </span>
       </span>
-    </button>`).join('')}</div>`;
+    </button>`).join('')}</div>` : (unassigned.length
+    ? '<div class="notice info"><span>Không có album phù hợp. Các tệp chưa gắn album khớp tìm kiếm nằm bên dưới.</span></div>'
+    : `<div class="empty-state">
+      <h3>Không có album phù hợp</h3>
+      <p>Thử xoá bộ lọc hoặc từ khoá tìm kiếm, hoặc làm mới thư viện nếu vừa thay đổi tệp.</p>
+    </div>`);
+  container.innerHTML = `${albumsHtml}${unassignedTracksHtml(unassigned)}`;
+}
+
+const DUPLICATE_DECISION_LABELS = {
+  keep_both: 'Giữ tất cả',
+  different_edition: 'Khác bản phát hành',
+  ignore: 'Bỏ qua nhóm',
+};
+
+function duplicateFilePath(file) {
+  return typeof file === 'string' ? file : ((file && file.path) || '');
+}
+
+function duplicateEntry(file, group) {
+  const path = duplicateFilePath(file);
+  const details = (group.file_details && group.file_details[path]) || {};
+  const info = typeof file === 'string' ? {} : (file || {});
+  return {
+    path,
+    filename: info.filename || path.split('/').pop() || path,
+    specs: info.specs || details.specs || '',
+    size_mb: info.size_mb != null ? info.size_mb : null,
+    reason: info.recommendation_reason || details.recommendation_reason || '',
+    acoustic_match_pct: info.acoustic_match_pct,
+  };
+}
+
+function duplicateRecommendedPath(group) {
+  if (group.review_keeper) return '';
+  const rec = group.recommended_keep;
+  return typeof rec === 'string' ? rec : ((rec && rec.path) || '');
+}
+
+function duplicateFileRowHtml(file, group, showReason = true) {
+  const entry = duplicateEntry(file, group);
+  const track = state.trackMap.get(entry.path);
+  const keeper = group.review_keeper || '';
+  const recommended = duplicateRecommendedPath(group);
+  const badges = [];
+  if (keeper && keeper === entry.path) badges.push('<span class="badge tone-ok">Đang chọn giữ</span>');
+  else if (!keeper && recommended === entry.path) badges.push('<span class="badge tone-muted">Đề xuất giữ</span>');
+  const metaBits = [];
+  if (track) metaBits.push(`${track.title} · ${track.artist}`);
+  if (entry.specs) metaBits.push(entry.specs);
+  if (entry.size_mb != null) metaBits.push(`${entry.size_mb} MB`);
+  if (entry.acoustic_match_pct != null) metaBits.push(`khớp âm học ${entry.acoustic_match_pct}%`);
+  return `<button type="button" class="duplicate-file duplicate-file-button" data-action="open-track" data-track-path="${esc(entry.path)}">
+    <span class="duplicate-file-copy">
+      <span class="mono">${esc(entry.path)}</span>
+      ${metaBits.length ? `<span class="wt-meta duplicate-file-sub">${esc(metaBits.join(' · '))}</span>` : ''}
+      ${showReason && entry.reason ? `<span class="wt-meta duplicate-file-sub">${esc(entry.reason)}</span>` : ''}
+    </span>
+    <span class="badge-row">${badges.join('')}<span class="badge tone-info">Nghe &amp; sửa</span></span>
+  </button>`;
 }
 
 function renderDuplicatesView() {
@@ -1011,27 +1125,29 @@ function renderDuplicatesView() {
     groups = list.length ? list.map((group, index) => `
       <div class="wt-surface duplicate-group">
         <div class="row-between">
-          <strong>${group.files.length} tệp giống hệt · ${esc(group.size_mb)} MB</strong>
+          <div>
+            <strong>${group.files.length} tệp giống hệt · ${esc(group.size_mb)} MB</strong>
+            <div class="wt-meta">Bấm một tệp để mở sidebar công cụ: nghe thử, đổi tên hoặc sửa metadata.</div>
+          </div>
           <div class="row">
             <button type="button" class="wt-button wt-small" data-action="archive-byte-dupes" data-index="${index}">Lưu trữ bản phụ</button>
           </div>
         </div>
-        ${group.files.map((file, i) => `<div class="duplicate-file">
-          <div><span class="mono">${esc(file)}</span>${i === 0 ? ' <span class="badge tone-ok">Đề xuất giữ</span>' : ''}
-          <div class="wt-meta">${esc((group.file_details && group.file_details[file] && group.file_details[file].specs) || '')}</div></div>
-        </div>`).join('')}
+        ${group.files.map((file) => duplicateFileRowHtml(file, group, false)).join('')}
       </div>`).join('') : '<div class="empty-state"><p>Không có bản trùng từng byte.</p></div>';
   } else if (state.duplicatesTab === 'name') {
     const list = dup.name_duplicates || [];
     groups = list.length ? list.map((group) => `
       <div class="wt-surface duplicate-group">
         <div class="row-between">
-          <strong>${esc(group.filename)}</strong>
-          <span class="wt-meta">${group.files.length} tệp cùng tên</span>
+          <div>
+            <strong>${esc(group.filename)}</strong>
+            <div class="wt-meta">${group.files.length} tệp cùng tên ở thư mục khác nhau${group.review_keeper ? ` · đang chọn giữ: <span class="mono">${esc(group.review_keeper)}</span>` : ''}</div>
+          </div>
+          <span class="wt-meta">Mở sidebar để nghe &amp; chọn</span>
         </div>
-        ${group.files.map((file) => `<div class="duplicate-file">
-          <div><span class="mono">${esc(file.path)}</span><div class="wt-meta">${esc(file.specs || '')} · ${esc(file.size_mb)} MB</div></div>
-        </div>`).join('')}
+        <p class="field-help">Bấm một tệp để mở sidebar công cụ: nghe thử, chọn bản giữ, đổi tên hoặc sửa metadata. Main view chỉ hiển thị danh sách.</p>
+        ${group.files.map((file) => duplicateFileRowHtml(file, group)).join('')}
       </div>`).join('') : '<div class="empty-state"><p>Không có tệp trùng tên ở thư mục khác nhau.</p></div>';
   } else {
     const list = dup.meta_duplicates || [];
@@ -1039,20 +1155,16 @@ function renderDuplicatesView() {
       <div class="wt-surface duplicate-group">
         <div class="row-between">
           <div><strong>${esc(group.artist)} — ${esc(group.title)}</strong>
-            <div class="wt-meta">${group.files.length} tệp · trùng metadata/tên bài</div></div>
+            <div class="wt-meta">${group.files.length} tệp · trùng metadata/tên bài${group.review_keeper ? ` · đang chọn giữ: <span class="mono">${esc(group.review_keeper)}</span>` : ''}</div></div>
           <div class="row">
-            ${group.review_decision ? `<span class="badge tone-muted">Đã đánh dấu: ${esc(group.review_decision)}</span>` : `
+            ${group.review_decision ? `<span class="badge tone-muted">Đã đánh dấu: ${esc(DUPLICATE_DECISION_LABELS[group.review_decision] || group.review_decision)}</span>` : `
               <button type="button" class="wt-button wt-small" data-action="duplicate-decision" data-key="${esc(group.review_key || '')}" data-decision="keep_both">Giữ tất cả</button>
               <button type="button" class="wt-button wt-small" data-action="duplicate-decision" data-key="${esc(group.review_key || '')}" data-decision="different_edition">Khác bản phát hành</button>
               <button type="button" class="wt-button wt-small" data-action="duplicate-decision" data-key="${esc(group.review_key || '')}" data-decision="ignore">Bỏ qua nhóm</button>`}
           </div>
         </div>
-        ${group.files.map((file, i) => `<div class="duplicate-file">
-          <div><span class="mono">${esc(file.path)}</span>
-            <div class="wt-meta">${esc(file.specs || '')} · ${esc(file.size_mb)} MB${file.acoustic_match_pct != null ? ` · khớp âm học ${esc(file.acoustic_match_pct)}%` : ''}${i === 0 ? ' · đề xuất giữ' : ''}</div>
-            ${file.recommendation_reason ? `<div class="wt-meta">${esc(file.recommendation_reason)}</div>` : ''}
-          </div>
-        </div>`).join('')}
+        <p class="field-help">Bấm một tệp để mở sidebar công cụ: nghe thử, chọn bản giữ, đổi tên hoặc sửa metadata.</p>
+        ${group.files.map((file) => duplicateFileRowHtml(file, group)).join('')}
       </div>`).join('') : '<div class="empty-state"><p>Không có nhóm trùng metadata.</p></div>';
   }
   return `
@@ -1724,25 +1836,22 @@ function renderSettingsView() {
 }
 
 /* --------------------------------------------------------------------------
- * Track drawer
+ * Track drawer (universal sidebar tool)
  * ------------------------------------------------------------------------ */
-function drawerHeadHtml(title, sub) {
+function drawerHeadHtml(title, sub, extra = '') {
   return `<div class="drawer-head">
     <div>
       <h2 class="drawer-title" id="drawer-title">${esc(title)}</h2>
       <p class="drawer-sub">${esc(sub)}</p>
     </div>
-    <button class="wt-button wt-small wt-icon wt-quiet" type="button" data-action="close-drawer" aria-label="Đóng chi tiết bài hát">×</button>
+    <div class="row">
+      ${extra}
+      <button class="wt-button wt-small wt-icon wt-quiet" type="button" data-action="close-drawer" aria-label="Đóng chi tiết bài hát">×</button>
+    </div>
   </div>`;
 }
 
-function openTrack(path) {
-  state.lastFocusEl = document.activeElement;
-  state.trackPath = path;
-  state.trackDetail = null;
-  state.drawerLoading = true;
-  state.drawerError = null;
-  state.drawerTab = 'overview';
+function resetMetadataEditorState() {
   state.metadataEditing = false;
   state.metadataLoading = false;
   state.metadataSaving = false;
@@ -1754,9 +1863,65 @@ function openTrack(path) {
   state.metadataRecognitionError = null;
   state.metadataRecognitionMeta = null;
   state.metadataAutoTried = false;
+}
+
+function resetRenameState() {
+  state.renameEditing = false;
+  state.renameDraft = '';
+  state.renameError = null;
+  state.renameSaving = false;
+}
+
+function openDrawer() {
+  state.drawerOpen = true;
   const shell = $('#app-shell');
   if (shell) shell.classList.add('drawer-open');
-  $('#track-drawer').hidden = false;
+  const drawer = $('#track-drawer');
+  if (drawer) drawer.hidden = false;
+  updateSidebar();
+  renderDrawer();
+}
+
+function toggleDrawer() {
+  if (state.drawerOpen) closeDrawer();
+  else openDrawer();
+}
+
+function browseTracks() {
+  const audio = $('#track-drawer audio');
+  if (audio) audio.pause();
+  state.drawerOpen = true;
+  state.trackPath = null;
+  state.trackDetail = null;
+  state.drawerError = null;
+  state.drawerLoading = false;
+  state.drawerPickerSearch = '';
+  resetMetadataEditorState();
+  resetRenameState();
+  const shell = $('#app-shell');
+  if (shell) shell.classList.add('drawer-open');
+  const drawer = $('#track-drawer');
+  if (drawer) drawer.hidden = false;
+  updateSidebar();
+  renderDrawer();
+}
+
+function openTrack(path) {
+  if (!path) return;
+  if (!state.drawerOpen) state.lastFocusEl = document.activeElement;
+  state.drawerOpen = true;
+  const shell = $('#app-shell');
+  if (shell) shell.classList.add('drawer-open');
+  const drawer = $('#track-drawer');
+  if (drawer) drawer.hidden = false;
+  state.trackPath = path;
+  state.trackDetail = null;
+  state.drawerLoading = true;
+  state.drawerError = null;
+  state.drawerTab = 'overview';
+  resetMetadataEditorState();
+  resetRenameState();
+  updateSidebar();
   renderDrawer();
   loadTrackDetail(path);
 }
@@ -1780,32 +1945,162 @@ async function loadTrackDetail(path) {
 
 function closeDrawer() {
   const drawer = $('#track-drawer');
-  if (!state.trackPath && drawer.hidden) return;
-  const restoreFocus = Boolean(drawer.contains(document.activeElement));
-  drawer.hidden = true;
+  if (!state.drawerOpen && (!drawer || drawer.hidden)) return;
+  const restoreFocus = Boolean(drawer && drawer.contains(document.activeElement));
+  if (drawer) drawer.hidden = true;
   const audio = $('#track-drawer audio');
   if (audio) audio.pause();
+  state.drawerOpen = false;
   state.trackPath = null;
   state.trackDetail = null;
   state.drawerError = null;
   state.drawerLoading = false;
-  state.metadataEditing = false;
-  state.metadataLoading = false;
-  state.metadataSaving = false;
-  state.metadataData = null;
-  state.metadataDraft = null;
-  state.metadataError = null;
-  state.metadataCandidates = null;
-  state.metadataRecognizing = false;
-  state.metadataRecognitionError = null;
-  state.metadataRecognitionMeta = null;
-  state.metadataAutoTried = false;
+  state.drawerPickerSearch = '';
+  resetMetadataEditorState();
+  resetRenameState();
   const shell = $('#app-shell');
   if (shell) shell.classList.remove('drawer-open');
+  updateSidebar();
   if (restoreFocus && state.lastFocusEl && document.contains(state.lastFocusEl)) {
     try { state.lastFocusEl.focus(); } catch (e) {}
   }
   state.lastFocusEl = null;
+}
+
+function drawerPickerResultsHtml() {
+  const tracks = (state.library && state.library.tracks) || [];
+  const query = state.drawerPickerSearch.trim().toLowerCase();
+  if (!tracks.length) {
+    return '<div class="empty-state"><p>Thư viện đang tải hoặc trống. Hãy làm mới thư viện rồi thử lại.</p></div>';
+  }
+  const filtered = query ? tracks.filter((track) => libraryTrackHaystack(track).includes(query)) : tracks;
+  if (!filtered.length) {
+    return `<div class="empty-state"><p>Không tìm thấy bài phù hợp với “${esc(state.drawerPickerSearch.trim())}”.</p></div>`;
+  }
+  const limit = 40;
+  const shown = filtered.slice(0, limit);
+  return `<p class="wt-meta">Hiển thị ${shown.length}/${filtered.length} bài${query ? ' phù hợp' : ' trong thư viện'}${filtered.length > shown.length ? ' — nhập thêm từ khoá để thu hẹp' : ''}.</p>
+    <div class="drawer-picker-list">
+      ${shown.map((track) => `<button type="button" class="drawer-pick-row" data-action="open-track" data-track-path="${esc(track.path)}">
+        <span class="drawer-pick-main">
+          <strong>${esc(track.title)}</strong>
+          <span class="wt-meta">${esc(track.artist)}${track.album ? ` · ${esc(track.album)}` : ''} · ${esc(track.format_label)}</span>
+          <span class="mono dupe-file-path">${esc(track.path)}</span>
+        </span>
+        ${qualityBadge(track.quality)}
+      </button>`).join('')}
+    </div>`;
+}
+
+function renderDrawerPicker(drawer) {
+  drawer.innerHTML = `${drawerHeadHtml('Công cụ bài hát', 'Nghe, chọn giữ, đổi tên và sửa metadata cho mọi trang')}
+    <div class="drawer-section stack-sm">
+      <label class="field"><span>Tìm bài trong thư viện</span>
+        <input id="drawer-picker-search" type="search" value="${esc(state.drawerPickerSearch)}" placeholder="Tên bài, nghệ sĩ, album, tệp…" autocomplete="off">
+      </label>
+      <p class="field-help">Chọn một bài để mở trình nghe, đổi tên tệp và sửa metadata ngay trong sidebar. Sidebar vẫn mở khi chuyển trang.</p>
+    </div>
+    <div id="drawer-picker-results">${drawerPickerResultsHtml()}</div>`;
+}
+
+function findDuplicateGroup(path) {
+  const dup = state.duplicates;
+  if (!dup || !path) return null;
+  const kinds = [
+    ['name', 'name_duplicates'],
+    ['meta', 'meta_duplicates'],
+    ['byte', 'byte_duplicates'],
+  ];
+  for (const [kind, key] of kinds) {
+    for (const group of dup[key] || []) {
+      if ((group.files || []).some((file) => duplicateFilePath(file) === path)) return { kind, group };
+    }
+  }
+  return null;
+}
+
+function duplicateKindLabel(kind) {
+  if (kind === 'name') return 'Nhóm trùng tên';
+  if (kind === 'meta') return 'Nhóm trùng metadata';
+  return 'Nhóm trùng byte';
+}
+
+function duplicateGroupTitle(kind, group) {
+  if (kind === 'name') return group.filename || '';
+  if (kind === 'meta') return [group.artist, group.title].filter(Boolean).join(' — ');
+  return `${(group.files || []).length} tệp giống hệt · ${group.size_mb ?? '?'} MB`;
+}
+
+function renderDuplicateContext() {
+  const container = $('#drawer-dupe-context');
+  if (!container) return;
+  const path = state.trackPath;
+  const found = findDuplicateGroup(path);
+  if (!found) {
+    container.innerHTML = '';
+    return;
+  }
+  const { kind, group } = found;
+  const files = (group.files || []).map((file) => duplicateEntry(file, group));
+  const keeper = group.review_keeper || '';
+  const recommended = duplicateRecommendedPath(group);
+  const decisionLabels = DUPLICATE_DECISION_LABELS;
+  const canChooseKeeper = kind !== 'byte' && Boolean(group.review_key);
+  const currentChosen = keeper === path;
+  container.innerHTML = `<section class="drawer-section dupe-context" aria-label="${esc(duplicateKindLabel(kind))}">
+    <div class="row-between">
+      <div>
+        <h3>${esc(duplicateKindLabel(kind))} <span class="wt-meta">${files.length} tệp</span></h3>
+        <p class="wt-meta">${esc(duplicateGroupTitle(kind, group))}</p>
+      </div>
+      ${keeper ? `<span class="badge tone-ok">Đã chọn giữ: ${esc(keeper.split('/').pop())}</span>`
+        : group.review_decision ? `<span class="badge tone-muted">${esc(decisionLabels[group.review_decision] || group.review_decision)}</span>` : ''}
+    </div>
+    <p class="field-help">Bấm từng tệp để nghe trong sidebar rồi chọn bản giữ, đổi tên hoặc sửa metadata. Main view chỉ hiển thị danh sách.</p>
+    <div class="dupe-file-list">
+      ${files.map((file) => {
+        const track = state.trackMap.get(file.path);
+        const selected = file.path === path;
+        const badges = [];
+        if (selected) badges.push('<span class="badge tone-info">Đang mở</span>');
+        if (keeper && keeper === file.path) badges.push('<span class="badge tone-ok">Đang chọn giữ</span>');
+        else if (!keeper && recommended === file.path) badges.push('<span class="badge tone-muted">Đề xuất giữ</span>');
+        return `<button type="button" class="dupe-file-row${selected ? ' is-current' : ''}" data-action="open-track" data-track-path="${esc(file.path)}">
+          <span class="dupe-file-copy">
+            <strong>${esc(track ? track.title : file.filename)}</strong>
+            <span class="wt-meta">${esc(track ? `${track.artist}${track.album ? ` · ${track.album}` : ''}` : (file.specs || 'Chưa rõ thông tin'))}</span>
+            <span class="mono dupe-file-path">${esc(file.path)}</span>
+          </span>
+          <span class="badge-row">${badges.join('')}</span>
+        </button>`;
+      }).join('')}
+    </div>
+    <div class="row">
+      ${canChooseKeeper ? (currentChosen
+        ? `<button type="button" class="wt-button wt-small" data-action="choose-duplicate-keeper" data-key="${esc(group.review_key)}" data-path="">Bỏ chọn giữ</button>`
+        : `<button type="button" class="wt-button wt-small wt-primary" data-action="choose-duplicate-keeper" data-key="${esc(group.review_key)}" data-path="${esc(path)}">Chọn giữ bản này</button>`) : ''}
+      <button type="button" class="wt-button wt-small" data-action="start-rename" data-path="${esc(path)}">Đổi tên</button>
+      <button type="button" class="wt-button wt-small" data-action="edit-metadata">Sửa metadata</button>
+    </div>
+    ${kind === 'byte' ? '<p class="wt-meta">Bản trùng byte được lưu trữ an toàn ở tab Bài trùng.</p>' : ''}
+  </section>`;
+}
+
+function renderRenameForm(track) {
+  const suffix = (String(track.filename || track.path || '').match(/\.[^.]+$/) || [''])[0];
+  return `<form id="rename-form" class="rename-form stack-sm">
+    <label class="field"><span>Đổi tên tệp (cùng thư mục)</span>
+      <input id="rename-input" class="input" type="text" value="${esc(state.renameDraft)}" maxlength="255" autocomplete="off" spellcheck="false" aria-label="Tên tệp mới cho ${esc(track.filename)}">
+      <span class="field-help">Giữ nguyên đuôi <span class="mono">${esc(suffix || 'gốc')}</span>; không ghi đè tệp khác. Có thể hoàn tác ở trang Sắp xếp.</span>
+    </label>
+    ${state.renameError ? `<div class="notice danger"><span>${esc(state.renameError)}</span></div>` : ''}
+    <div class="row">
+      <button type="submit" class="wt-button wt-primary wt-small" ${state.renameSaving ? 'disabled' : ''}>
+        ${state.renameSaving ? '<span class="wt-spinner" aria-hidden="true"></span>Đang lưu tên…' : 'Lưu tên'}
+      </button>
+      <button type="button" class="wt-button wt-small" data-action="cancel-rename" ${state.renameSaving ? 'disabled' : ''}>Huỷ</button>
+    </div>
+  </form>`;
 }
 
 function openSpectrogram(path, title) {
@@ -1855,16 +2150,34 @@ function toggleSpectrogramZoom() {
   if (zoom) zoom.textContent = state.spectrogramZoom ? 'Thu về vừa khung' : 'Phóng to';
 }
 
+function drawerTrackSub(track) {
+  const parts = [];
+  if (track.artist) parts.push(track.artist);
+  if (track.album_artist && track.album_artist !== track.artist) parts.push(track.album_artist);
+  if (track.album) parts.push(track.album);
+  return parts.join(' · ') || 'Chưa đủ metadata';
+}
+
 function renderDrawer() {
   const drawer = $('#track-drawer');
-  if (!drawer || drawer.hidden) return;
+  if (!drawer) return;
+  if (!state.drawerOpen) {
+    drawer.hidden = true;
+    return;
+  }
+  drawer.hidden = false;
+  if (!state.trackPath) {
+    renderDrawerPicker(drawer);
+    return;
+  }
+  const browseBtn = '<button type="button" class="wt-button wt-small" data-action="browse-tracks" title="Chọn bài khác trong sidebar">Đổi bài</button>';
   if (state.drawerLoading) {
-    drawer.innerHTML = `${drawerHeadHtml('Đang tải…', 'Đọc metadata và kết quả đã lưu')}
+    drawer.innerHTML = `${drawerHeadHtml('Đang tải…', 'Đọc metadata và kết quả đã lưu', browseBtn)}
       <div class="empty-state"><span class="wt-spinner" aria-hidden="true"></span><p>Đang tải thông tin bài hát…</p></div>`;
     return;
   }
   if (state.drawerError || !state.trackDetail) {
-    drawer.innerHTML = `${drawerHeadHtml('Không mở được bài hát', state.trackPath || '')}
+    drawer.innerHTML = `${drawerHeadHtml('Không mở được bài hát', state.trackPath || '', browseBtn)}
       <div class="empty-state danger"><p>${esc(state.drawerError || 'Không tìm thấy bài hát.')}</p>
       <button class="wt-button" type="button" data-action="retry-track" data-path="${esc(state.trackPath || '')}">Thử lại</button></div>`;
     return;
@@ -1879,7 +2192,7 @@ function renderDrawer() {
     ['spectrum', 'Phổ tần'],
   ];
   drawer.innerHTML = `
-    ${drawerHeadHtml(track.title, `${track.artist} · ${track.album_artist} — ${track.album}`)}
+    ${drawerHeadHtml(track.title, drawerTrackSub(track), browseBtn)}
     <audio class="audio-player" controls preload="none" src="/api/stream?filepath=${encodeURIComponent(track.path)}"></audio>
     <div class="badge-row">
       ${qualityBadge(quality)}
@@ -1899,11 +2212,13 @@ function renderDrawer() {
         <button type="button" class="wt-button wt-small wt-danger-quiet" data-action="revert-tag" data-path="${esc(track.path)}" ${state.trackBusy ? 'disabled' : ''}>Khôi phục tag gốc</button>
       </div>
     </div>
+    <div id="drawer-dupe-context"></div>
     <div class="tabs" role="tablist" aria-label="Chi tiết bài hát">
       ${tabs.map(([key, label]) => `<button type="button" class="tab" role="tab" aria-selected="${state.drawerTab === key}" data-action="drawer-tab" data-tab="${key}">${label}</button>`).join('')}
     </div>
     <div id="drawer-tab-content" role="tabpanel"></div>`;
   renderDrawerBody();
+  renderDuplicateContext();
 }
 
 function renderRecognitionResults() {
@@ -2121,6 +2436,7 @@ function renderMetadataEditor(container) {
 async function openMetadataEditor() {
   if (!state.trackPath) return;
   const path = state.trackPath;
+  resetRenameState();
   state.metadataEditing = true;
   state.metadataLoading = true;
   state.metadataError = null;
@@ -2152,6 +2468,15 @@ async function openMetadataEditor() {
   }
 }
 
+async function refreshDuplicatesIfLoaded() {
+  if (!state.duplicates) return;
+  try {
+    state.duplicates = await api('/api/duplicates');
+  } catch (e) {
+    // Keep the previous report if a refresh fails; the next explicit scan retries.
+  }
+}
+
 async function saveMetadataEditor() {
   const path = state.trackPath;
   if (!path || !state.metadataDraft || state.metadataSaving) return;
@@ -2178,6 +2503,7 @@ async function saveMetadataEditor() {
     state.metadataRecognitionError = null;
     state.metadataRecognitionMeta = null;
     await refreshLibrary(true);
+    await refreshDuplicatesIfLoaded();
     if (state.view === 'quality') renderQualityView();
     else if (state.view === 'library') render();
     await loadTrackDetail(path);
@@ -2194,6 +2520,99 @@ async function saveMetadataEditor() {
       state.metadataSaving = false;
       renderDrawerBody();
     }
+  }
+}
+
+function startRename() {
+  if (!state.trackDetail || !state.trackDetail.track) return;
+  resetMetadataEditorState();
+  state.drawerTab = 'overview';
+  state.renameEditing = true;
+  state.renameDraft = state.trackDetail.track.filename || '';
+  state.renameError = null;
+  state.renameSaving = false;
+  renderDrawerBody();
+  const input = $('#rename-input');
+  if (input) {
+    input.focus();
+    input.select();
+  }
+}
+
+async function saveRename() {
+  const path = state.trackPath;
+  if (!path || state.renameSaving) return;
+  const input = $('#rename-input');
+  if (input) state.renameDraft = input.value;
+  const filename = (state.renameDraft || '').trim();
+  if (!filename) {
+    state.renameError = 'Nhập tên tệp mới trước khi lưu.';
+    renderDrawerBody();
+    return;
+  }
+  state.renameSaving = true;
+  state.renameError = null;
+  renderDrawerBody();
+  try {
+    const res = await api('/api/files/rename', {
+      method: 'POST',
+      body: { filepath: path, filename },
+    });
+    if (state.trackPath !== path) return;
+    toast(`${res.message || 'Đã đổi tên tệp.'}${navidromeScanNote(res.navidrome_scan)}`, 'ok', 8000);
+    state.renameSaving = false;
+    resetRenameState();
+    if (state.organizePlan) {
+      state.organizePlan = null;
+      state.organizeMessage = {
+        tone: 'info',
+        title: 'Kế hoạch sắp xếp đã cũ',
+        text: 'Tệp vừa đổi tên; hãy tạo bản xem trước mới trước khi áp dụng.',
+      };
+    }
+    state.trackPath = res.new_path;
+    state.trackDetail = null;
+    state.drawerLoading = true;
+    state.drawerError = null;
+    state.drawerResult = null;
+    state.drawerTab = 'overview';
+    resetMetadataEditorState();
+    updateSidebar();
+    await refreshLibrary(true);
+    await refreshDuplicatesIfLoaded();
+    render();
+    renderDrawer();
+    loadTrackDetail(res.new_path);
+  } catch (e) {
+    if (state.trackPath !== path) return;
+    state.renameSaving = false;
+    state.renameError = e.message;
+    renderDrawerBody();
+  }
+}
+
+async function chooseDuplicateKeeper(el) {
+  const key = el.dataset.key;
+  if (!key) return;
+  const filepath = el.dataset.path || null;
+  try {
+    const res = await api('/api/duplicates/keeper', {
+      method: 'POST',
+      body: { group_key: key, filepath },
+    });
+    if (state.duplicates) {
+      const apply = (list) => (list || []).forEach((group) => {
+        if (group.review_key === key) group.review_keeper = res.review_keeper ?? filepath;
+      });
+      apply(state.duplicates.name_duplicates);
+      apply(state.duplicates.meta_duplicates);
+      apply(state.duplicates.byte_duplicates);
+    }
+    renderDuplicateContext();
+    if (state.view === 'library' && state.libraryMode === 'duplicates') renderLibraryView();
+    toast(res.message || (filepath ? 'Đã chọn bản giữ.' : 'Đã bỏ chọn bản giữ.'), 'ok');
+  } catch (e) {
+    toast(e.message, 'danger');
   }
 }
 
@@ -2238,8 +2657,12 @@ function renderDrawerBody() {
       <div class="drawer-section">
         <div class="row-between">
           <h3>Thông tin tệp</h3>
-          <button type="button" class="wt-button wt-small" data-action="edit-metadata">Sửa metadata</button>
+          <div class="row">
+            <button type="button" class="wt-button wt-small" data-action="start-rename" data-path="${esc(track.path)}">Đổi tên tệp</button>
+            <button type="button" class="wt-button wt-small" data-action="edit-metadata">Sửa metadata</button>
+          </div>
         </div>
+        ${state.renameEditing ? renderRenameForm(track) : ''}
         <dl class="detail-grid">
           <div><dt>Đường dẫn</dt><dd class="mono">${esc(track.path)}</dd></div>
           <div><dt>Tên tệp</dt><dd class="mono">${esc(track.filename)}</dd></div>
@@ -2343,9 +2766,14 @@ async function runAction(action, el, event) {
     }
     case 'library-filter': {
       state.libraryFilter = el.dataset.filter;
+      state.libraryUnassignedLimit = 12;
       renderLibraryView();
       return;
     }
+    case 'show-more-unassigned':
+      state.libraryUnassignedLimit += 48;
+      renderLibraryGrid();
+      return;
     case 'set-library-mode': {
       state.libraryMode = el.dataset.mode;
       if (state.libraryMode === 'duplicates' && !state.duplicates && !state.duplicatesLoading) {
@@ -2392,6 +2820,7 @@ async function runAction(action, el, event) {
         await api('/api/duplicates/decision', { method: 'POST', body: { group_key: key, decision: el.dataset.decision } });
         toast('Đã lưu quyết định cho nhóm.', 'ok');
         await loadDuplicates(true);
+        if (state.trackPath) renderDuplicateContext();
       } catch (e) { toast(e.message, 'danger'); }
       return;
     }
@@ -2437,8 +2866,24 @@ async function runAction(action, el, event) {
     case 'open-track':
       openTrack(el.dataset.trackPath);
       return;
+    case 'toggle-drawer':
+      toggleDrawer();
+      return;
+    case 'browse-tracks':
+      browseTracks();
+      return;
     case 'close-drawer':
       closeDrawer();
+      return;
+    case 'start-rename':
+      startRename();
+      return;
+    case 'cancel-rename':
+      resetRenameState();
+      renderDrawerBody();
+      return;
+    case 'choose-duplicate-keeper':
+      await chooseDuplicateKeeper(el);
       return;
     case 'retry-track':
       state.drawerLoading = true;
@@ -2448,18 +2893,8 @@ async function runAction(action, el, event) {
       return;
     case 'drawer-tab':
       state.drawerTab = el.dataset.tab;
-      if (state.metadataEditing) {
-        state.metadataEditing = false;
-        state.metadataLoading = false;
-        state.metadataData = null;
-        state.metadataDraft = null;
-        state.metadataError = null;
-        state.metadataCandidates = null;
-        state.metadataRecognizing = false;
-        state.metadataRecognitionError = null;
-        state.metadataRecognitionMeta = null;
-        state.metadataAutoTried = false;
-      }
+      if (state.metadataEditing) resetMetadataEditorState();
+      if (state.renameEditing) resetRenameState();
       renderDrawerBody();
       return;
     case 'edit-metadata':
@@ -2517,17 +2952,7 @@ async function runAction(action, el, event) {
       return;
     }
     case 'cancel-metadata':
-      state.metadataEditing = false;
-      state.metadataLoading = false;
-      state.metadataSaving = false;
-      state.metadataData = null;
-      state.metadataDraft = null;
-      state.metadataError = null;
-      state.metadataCandidates = null;
-      state.metadataRecognizing = false;
-      state.metadataRecognitionError = null;
-      state.metadataRecognitionMeta = null;
-      state.metadataAutoTried = false;
+      resetMetadataEditorState();
       renderDrawerBody();
       return;
     case 'analyze-track': {
@@ -2845,7 +3270,7 @@ function bindEvents() {
     }
     const target = event.target;
     const editing = Boolean(target && (target.matches('input, textarea, select') || target.isContentEditable));
-    if (event.key === 'Escape' && state.trackPath && !editing) {
+    if (event.key === 'Escape' && state.drawerOpen && !editing) {
       event.preventDefault();
       closeDrawer();
       return;
@@ -2862,7 +3287,14 @@ function bindEvents() {
     const value = event.target.value;
     if (id === 'library-search') {
       state.librarySearch = value;
+      state.libraryUnassignedLimit = 12;
       renderLibraryGrid();
+    } else if (id === 'drawer-picker-search') {
+      state.drawerPickerSearch = value;
+      const results = $('#drawer-picker-results');
+      if (results) results.innerHTML = drawerPickerResultsHtml();
+    } else if (id === 'rename-input') {
+      state.renameDraft = value;
     } else if (id === 'quality-search') {
       state.qualitySearch = value;
       renderQualityTable();
@@ -2906,6 +3338,11 @@ function bindEvents() {
     if (event.target.id === 'metadata-form') {
       event.preventDefault();
       await saveMetadataEditor();
+      return;
+    }
+    if (event.target.id === 'rename-form') {
+      event.preventDefault();
+      await saveRename();
       return;
     }
     if (event.target.id !== 'organize-form') return;

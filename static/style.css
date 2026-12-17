@@ -231,7 +231,8 @@ p {
 }
 
 .app-shell.focus-mode .topbar {
-  display: none;
+  /* Keep the top bar and sidebar tool accessible in album focus mode. */
+  position: sticky;
 }
 
 .brand {
@@ -278,6 +279,7 @@ p {
   cursor: pointer;
   font-size: var(--text-sm);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .nav-item:hover {
@@ -336,6 +338,7 @@ p {
 }
 
 .topbar-link[aria-current="page"],
+.topbar-link[aria-expanded="true"],
 .icon-button[aria-current="page"] {
   background: var(--soft);
   border-color: var(--status-info-border);
@@ -1137,6 +1140,75 @@ p {
   gap: var(--space-4);
 }
 
+/* Library files kept outside album cards because metadata is incomplete */
+.unassigned-section {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+}
+
+.unassigned-section h3 {
+  font-size: var(--text-base);
+  font-weight: 650;
+  margin-bottom: var(--space-1);
+}
+
+.unassigned-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.unassigned-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.unassigned-row:hover {
+  background: var(--surface-muted);
+  border-color: var(--interactive-border);
+}
+
+.unassigned-copy {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.unassigned-copy .cell-sub {
+  overflow-wrap: anywhere;
+}
+
+.unassigned-side {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+@media (max-width: 520px) {
+  .unassigned-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .unassigned-side {
+    justify-items: start;
+  }
+}
+
 .album-hero {
   display: grid;
   grid-template-columns: var(--layout-cover-lg) minmax(0, 1fr);
@@ -1400,7 +1472,11 @@ p {
   }
 }
 
-@media (min-width: 1280px) and (max-width: 1359px) {
+@media (min-width: 1280px) {
+  .app-shell.drawer-open .topbar {
+    gap: var(--space-3);
+  }
+
   .app-shell.drawer-open .topbar-link {
     width: var(--control-height);
     padding: 0;
@@ -1449,6 +1525,95 @@ p {
 .drawer-section h3 {
   font-size: var(--text-base);
   font-weight: 650;
+}
+
+.rename-form {
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+
+.drawer-picker-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.drawer-pick-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.drawer-pick-row:hover {
+  background: var(--surface-muted);
+  border-color: var(--interactive-border);
+}
+
+.drawer-pick-main {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dupe-context {
+  padding: var(--space-4);
+  border: 1px solid var(--status-info-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+
+.dupe-file-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.dupe-file-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dupe-file-row:hover {
+  border-color: var(--interactive-border);
+  background: var(--soft);
+}
+
+.dupe-file-row.is-current {
+  border-color: var(--status-info-border);
+  background: var(--soft);
+}
+
+.dupe-file-copy {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dupe-file-path {
+  color: var(--muted);
 }
 
 .audio-player {
@@ -1915,6 +2080,31 @@ body.modal-open {
   border-radius: var(--radius-md);
   background: var(--background);
   font-size: var(--text-sm);
+}
+
+.duplicate-file-button {
+  width: 100%;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.duplicate-file-button:hover {
+  border-color: var(--interactive-border);
+  background: var(--surface-muted);
+}
+
+.duplicate-file-copy {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 var(--layout-field-min);
+}
+
+.duplicate-file-sub {
+  overflow-wrap: anywhere;
 }
 
 /* Toasts */
