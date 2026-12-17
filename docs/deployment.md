@@ -284,7 +284,7 @@ Click **Kiểm tra kết nối** to ping the server, then **Lưu kết nối**.
 
 Connection config is saved at `AUDIO_TOOLS_CACHE_DIR/navidrome.json` with mode `0600`. The API never returns the password. If the URL and username match the saved config and the password field is blank, the saved password is kept.
 
-After organizer apply/rollback, sidebar rename, tag apply/revert, or duplicate archive/restore changes at least one file, the app requests one Subsonic scan. The local result is reported separately from the scan result. A scan failure does not revert local changes.
+After organizer apply/rollback, inspector rename, tag apply/revert, or duplicate archive/restore changes at least one file, the app requests one Subsonic scan. The local result is reported separately from the scan result. A scan failure does not revert local changes.
 
 ## Reverse proxy and authentication
 

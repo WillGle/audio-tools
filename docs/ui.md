@@ -1,137 +1,196 @@
 # UI and UI3 rules
 
-The frontend is plain HTML, CSS, and JavaScript served by FastAPI. It has no build step and no component framework.
+The frontend is plain HTML, CSS, and JavaScript served by FastAPI. It has no build step and no component framework. The product UI is a calm, light-first music workspace: neutral surfaces, one restrained blue action accent, quiet chrome, and one primary action per context. `preview/` is kept only as the approved design reference and is not loaded at runtime.
 
 ## Design system
 
-The UI follows Figma UI3 design-language constraints using local tokens. It does not use the OpenBranch paper/green theme.
+The UI follows Figma UI3 design-language constraints using local tokens. It does not use gradients, neon/glow effects, score rings, or the older OpenBranch paper/green theme.
 
 `static/tokens.css` is the foundation layer. Raw color values exist only there:
 
-- neutral light/dark surfaces: background, paper, muted surface, foreground, muted text, lines
-- one blue action accent for primary actions and focus; status colors are reserved for state
-- semantic status tints for success, warning, danger, info, and neutral states
+- neutral light/dark surfaces: `--bg`, `--paper`, `--surface-muted`, `--surface-subtle`, `--surface-hover`, foreground `--text`, muted text `--muted`, faint text `--faint`, lines `--line`/`--line-strong`
+- one blue action accent (`--accent`, `--primary-bg`, `--primary-fg`, `--soft`) for primary actions and focus; semantic status colors (`--good`, `--info`, `--warn`, `--danger`) with matching `-bg`/`-border` tints are reserved for state
 - type scale: `--text-xs` 12, `--text-sm` 14, `--text-base` 16, `--text-md` 18, `--text-lg` 20, `--text-2xl` 24, `--text-xl` 29, `--text-3xl` 32, `--text-4xl` 40
 - Vietnamese-friendly font stacks: `--font-sans` prefers Segoe UI / system UI / Noto Sans / DejaVu Sans; `--font-mono` prefers Cascadia Mono / Consolas / DejaVu Sans Mono / Noto Sans Mono. User-facing Vietnamese text and organizer path boxes use the sans stack rather than monospace so diacritics are not split across fallback fonts.
 - line heights: 1.3 tight, 1.5 normal, 1.75 relaxed
 - spacing scale: 1, 2, 3, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 60, 96 px tokens
 - radius scale: 4, 6, 8, 12, 16 px
-- control heights: compact 28 px, normal 40 px, touch 44 px
+- control heights: compact 28 px, normal 36 px, touch 44 px
 - icon sizes 16 and 24 px, stroke 1.75
-- layout tokens: top bar height, content width, side panel width, drawer width, table min width, settings column width, search width, toast width
-- elevation: light and dark shadow tokens
+- layout tokens: top bar height 52 px, 1280 px content, 400 px inspector width, 320 px side panel width, album grid minimums, search width, toast width
+- elevation: subtle tokens for panels, floats, drawer, player, backdrop, segmented controls, and focus ring
 
-`static/style.css` uses only these tokens. `scripts/check_ui.py` rejects hard-coded colors in `style.css` and missing token definitions in CI.
+`static/style.css` uses only these tokens. `scripts/check_ui.py` rejects hard-coded colors in `style.css`, validates HTML IDs, checks that every CSS variable exists in `tokens.css`, verifies dark-mode tokens, and checks the UI3 token/font requirements in CI.
 
 ## Theme
 
 - Light and dark modes are driven by `data-theme="dark"` on `<html>`.
-- Initial theme comes from `localStorage` key `audio-tools-theme`; otherwise the system color scheme decides.
+- Initial theme comes from `localStorage` key `audio-tools-theme`; a `?theme=light|dark` query override is also supported for previewing, otherwise the system color scheme decides.
 - The top-bar theme icon toggles the theme. A text toggle also exists in Settings. The icon has a dynamic accessible label.
 
-## Navigation and page placement
+## Navigation and shell
 
-A single compact top bar replaces the previous sidebar:
+A single compact sticky top bar is the whole navigation shell:
 
-- Left: Audio Tools brand.
-- Primary navigation has two main workspaces: **Kiểm tra** (default) and **Sắp xếp**.
-- Right utilities: **Công cụ** sidebar toggle, **Thư viện** link, Settings icon, theme icon, and Navidrome connection status pill.
-- **Công cụ** opens the universal track sidebar on every page; the button keeps `aria-expanded` in sync and the sidebar stays open when switching workspaces or opening albums. With no track selected it shows a searchable library picker.
-- **Thư viện** opens the album library and duplicate panel. It is a secondary workspace, not a third primary tab.
-- **Cài đặt** is an icon button opening a two-column settings layout: the left column stacks **Kho nhạc**, **Navidrome / Subsonic**, and **Ghi tag & hoàn tác**; the right column stacks **Tính năng & nhận diện** and **Smart Playlist**. The **Tính năng & nhận diện** card shows `fpcalc` availability and an overall status badge (`Sẵn sàng`, `Đang tắt`, `Thiếu fpcalc`), default-on inline toggles that save immediately (`Bật nhận diện bài hát (Chromaprint)`, `Tự động lập chỉ mục thư viện`, `Tự động nhận diện khi thiếu metadata`, `Tra AcoustID trực tuyến`), indexed track count and progress bar, last index time, and a background **Cập nhật chỉ mục** / **Lập chỉ mục thư viện** action. The optional AcoustID client key lives in a collapsed disclosure in the same card.
-- On small screens the top bar wraps into two rows: brand and utility icons on row 1, and a two-column segmented primary nav on row 2. Theme, tools, library, and status text collapse to icon/dot forms with accessible labels. When the sidebar is open on desktop, utility labels also collapse to icons so the top bar stays one line.
+- Left: Audio Tools brand and mark.
+- Primary workspaces: **Kiểm tra** (default), **Sắp xếp**, and **Thư viện**.
+- Right utilities: Navidrome connection status pill (click opens Settings), **Lịch sử** button (opens the history/undo panel), theme icon, and Settings icon.
+- There is no inbox, dashboard, or separate tools sidebar. Settings is a utility workspace, not a fourth primary tab. The old top-bar **Công cụ** toggle and the Library **Bài trùng** tab were removed; `Bài trùng` now lives inside **Sắp xếp**.
+- The top bar stays visible over the gallery, focus views, inspector, and player. Active navigation buttons set `aria-current="page"`; the Settings icon does the same while Settings is open.
 
-The page placement is optimized for checking files and organizing albums:
+The app uses hash deep links, kept in sync with `history.pushState`/`replaceState` and handled on `popstate`/`hashchange`:
 
-### Kiểm tra
+| Route | Destination |
+| --- | --- |
+| `#quality` / `#quality/<filter>` | **Kiểm tra** with optional filter (`all`, `hires`, `fake`, `lossless`, `lossy`, `review`, `corrupt`, `unchecked`) |
+| `#organize` / `#organize/<status>` | **Sắp xếp → Kế hoạch** with optional status filter (`all`, `READY`, `REVIEW`, `CONFLICT`, `UNCHANGED`) |
+| `#organize/duplicates` | **Sắp xếp → Bài trùng** |
+| `#library` | **Thư viện** album gallery |
+| `#library/artists` / `#library/songs` | **Thư viện** artist gallery / song list |
+| `#album/<id>` | Album focus view |
+| `#artist/<id>` | Artist focus view |
+| `#track/<path>` | Open the track inspector for that file |
+| `#settings` | Settings utility |
+| `#album=<id>` | Legacy album-focus link (still accepted) |
 
-- A compact scan panel at the top contains mode, optional folder, concurrency, and the primary start button in one row on desktop.
-- Job status appears as a slim strip below the controls with counts, progress, cancel, and export links.
-- During an active job, compact per-file updates are polled every second and merged into the library snapshot, so the progress bar, filter counts, and file table update live without rescanning the filesystem.
-- Result filters are compact chips with counts, not large statistic cards.
-- Search, refresh, and the file table follow directly below so results are visible in the first viewport.
+Unknown hashes fall back to **Kiểm tra**. Browser Back/Forward restores the workspace, focus view, and filter. Opening an album or artist pushes history so Back returns to the library; switching primary tabs starts the tab at its default view.
 
-### Sắp xếp
+## Kiểm tra
 
-- A two-column layout on desktop: a sticky left side panel with the preview form and plan summary, and a wide right plan area.
-- The plan targets `<Album>/<Track> - <Title>` directly under the vault; no artist folders are created. Files missing metadata stay outside the album layout at their current paths.
-- The plan header holds the single primary **Áp dụng** action.
-- Plan rows are grouped by destination album folder; rows without metadata are grouped under **Chưa đủ metadata — giữ nguyên**.
-- The plan rows render 80 at a time and auto-load more near the end; each plan row shows two labeled path boxes: **Hiện tại** (neutral, original path) and **Đề xuất** (accent-tinted proposed destination), plus the status badge, reason, and rename action. Unchanged proposals return to the neutral style.
-- `REVIEW` rows have an inline **Nhận diện Chromaprint** button (it runs automatically only in the metadata editor). Results expand beneath the row with source badge (`Thư viện` or `AcoustID`), match percentage, title/artist/album/year, and **Điền metadata**, which writes the candidate, refreshes the library, and rebuilds the plan.
-- When visible `REVIEW` rows are missing title or artist, the plan header shows **Nhận diện thiếu metadata (N)**. After confirmation it processes the filtered list one by one with a progress bar and **Dừng** button; the status block fills the notice width and the **Dừng** button stays pinned at the right edge while the current filename changes. Candidates with ≥85% match are applied automatically, weaker matches are counted as not confident and left for manual review, and the plan rebuilds at the end. The buttons are disabled when recognition is off or `fpcalc` is unavailable, and the batch waits while the startup index is running.
-- `CONFLICT` rows show a **Quick check chất lượng trùng đích** panel listing the source file and the existing/competing destination file(s) with roles (`Tệp hiện tại`, `Tệp đang có ở đích`), quality label, score, codec/rate/depth, and **Nên giữ** / **Nên xóa** badges. The plan tools expose **Quick check chất lượng (N tệp)**, a background BALANCED scoring job for only the conflicting files with progress, pinned **Dừng** button, and cached-result reuse; **Chỉ hiện trùng đích có thể dọn theo chất lượng (N)** filters the plan to actionable conflicts. Clear winners show per-group **Xóa bản kém** and bulk **Dọn bản kém (N nhóm)**, with confirmation that files move to `_Duplicates_Archive` and can be undone in **Bài trùng → Hoàn tác lưu trữ**. After cleanup the preview rebuilds: if the kept source won, it becomes `READY` for the destination; if the existing destination won, the duplicate source disappears. Ties, missing quality results, and uncertain review-only results stay visible with a warning and no delete action.
+- A compact scan panel at the top contains mode (`FAST`, `BALANCED`, `DEEP`), optional folder, concurrency, and the single primary **Bắt đầu quét** action in one row on desktop, plus a scope/status hint line.
+- Job status appears as a slim strip inside the scan panel with counts, progress bar, cancel/resume, and export links. During an active job, updates are polled every second and merged into the library snapshot, so the progress bar, filter counts, and table update live without rescanning the filesystem.
+- Result filters are compact chips with counts (`all`, Hi-Res, fake Hi-Res, lossless, lossy, review, corrupt, unchecked), not large statistic cards. Search and sort (`Mức độ`, score ascending/descending, title) sit to the right, followed by refresh.
+- The results table follows directly below so files are visible in the first viewport. Clicking a row opens the right-side track inspector without changing the filter or selection. The table renders 100 rows per chunk and auto-loads more near the end.
+
+## Sắp xếp
+
+The workspace has a segmented mode switch in the page head:
+
+### Kế hoạch
+
+- A full-width setup strip replaces the old side panel: folder field with folder suggestions, filename pattern with live example preview, plan summary, and the primary **Đọc metadata & xem trước** button.
+- The plan targets `<Album>/<Track> - <Title>` directly under the vault; no artist folders are created. Files missing metadata stay outside the album layout at their current paths. The pattern fields are `{track}`, `{title}`, `{artist}`, `{album}`, `{disc}`; `{title}` is required and the extension is preserved automatically.
 - If a preview has zero `READY` items, a notice explains that files are already in place and/or held in `Cần xem xét` for missing metadata. Starting a new preview clears the previous plan; a failed preview (for example a path outside the vault) shows the error with no stale plan left to apply.
-- On mobile the side panel and plan stack in one column.
+- Plan header: status filter chips with counts (`Tất cả`, `Sẵn sàng`, `Cần xem xét`, `Trùng đích`, `Đã đúng`), and when visible review rows lack title or artist, **Nhận diện thiếu metadata (N)**.
+- Plan tools: search field plus, when conflicts exist, **Quick check chất lượng (N tệp)**, bulk **Dọn bản kém (N nhóm)**, and a **Chỉ hiện trùng đích có thể dọn theo chất lượng** checkbox.
+- Plan groups render as panel cards grouped by destination album folder, with rows without metadata grouped under **Chưa đủ metadata — giữ nguyên**. Plan rows render 80 at a time and auto-load more near the end. Each row shows the status badge, reason, current path and proposed destination, plus inline edit/recognition actions.
+- `REVIEW` rows have an inline **Nhận diện Chromaprint** button. Results expand beneath the row with source badge (`Thư viện` or `AcoustID`), match percentage, title/artist/album/year, and **Điền metadata**, which writes the candidate, refreshes the library, and rebuilds the plan. The batch action processes filtered missing-metadata review rows with progress and **Dừng**, auto-applies candidates ≥85%, and rebuilds the plan at the end; it is disabled when recognition is off, `fpcalc` is unavailable, or the startup index is running.
+- `CONFLICT` rows show the conflict-quality comparison panel: every source/destination file with role, quality label, score, codec/rate/depth, and **Nên giữ** / **Nên xóa** badges. **Quick check chất lượng** runs a background BALANCED job for only conflicting files with progress, cancel, and cached-result reuse. Clear winners show per-group **Xóa bản kém** and bulk cleanup with confirmation; files move to `_Duplicates_Archive` and can be undone from **Lịch sử** or **Bài trùng → Hoàn tác lưu trữ**. After cleanup the preview rebuilds so a winning source becomes `READY` for the freed destination. Ties, missing results, and uncertain review-only results stay visible with a warning and no delete action.
+- The sticky apply bar holds the single primary **Áp dụng N tệp** action and a **Xem lịch sử** shortcut. Apply opens the shared confirmation modal listing destinations; confirming moves only `READY` items, writes the rollback journal, logs an in-session history entry, and refreshes the library.
 
-### Thư viện and album focus
+### Bài trùng
 
-- Library shows search, quality filter chips, and three segmented views: **Album**, **Bài hát** and **Bài trùng**.
-- Each section renders in chunks with a `[data-lazy-more]` sentinel and an explicit **Hiển thị thêm** fallback:
-  - Quality table: 100 rows per chunk.
-  - Library album grid: 60 album cards per chunk; unassigned metadata-less list: 12 cards per chunk.
-  - Library **Bài hát** list: 200 rows per chunk.
-  - Duplicate groups: 30 groups per chunk.
-  - Organizer plan rows: 80 rows per chunk (group headers show visible/total when a group is split across chunks).
-- An `IntersectionObserver` with a ~500 px root margin clicks the chunk control automatically as the sentinel approaches the viewport; browsers without `IntersectionObserver` keep working with the manual buttons.
-- Album cover images use `loading="lazy" decoding="async"`, drawer spectrogram images use `loading="lazy" decoding="async"`, and audio players use `preload="none"`.
-- Large repeated cards/rows use CSS `content-visibility: auto` with intrinsic-size hints (album cards, organizer rows, duplicate groups) so off-screen content skips layout/paint.
-- Cover responses send `Cache-Control: private, max-age=300`; generated spectrogram PNGs send `private, max-age=3600`. `/api/cover` and `/api/spectrogram` still generate/serve on demand only.
-- Filtering/sorting/searching resets the relevant chunk to its first page, so typing never renders the full library.
-- Library **Bài hát** lists every audio file (including metadata-less unassigned files) in a table with **Nghệ sĩ**, **Album**, **Bài hát** (title + filename + missing-tag badges), **Định dạng**, **Chất lượng**, and **Thêm** (file mtime date). Sort controls switch **A → Z**, **Z → A**, or **Mới thêm** (newest mtime first), using Vietnamese-aware alphabetic collation; search and quality filter chips apply to the list. Clicking a row opens the sidebar tool.
-- Files with no album tag and missing a real title or artist tag never create a fake `Singles / Unknown Artist` album. They appear in a separate **Chưa gắn album — thiếu metadata** list below the album grid with **Thiếu tên bài** / **Thiếu nghệ sĩ** badges; the default view shows the first 12 cards and auto-loads/expands more, and search/filter matches appear in the same list. Every card is a display row that opens the sidebar tool on click.
-- The **Bài trùng** tab lists byte, name, and metadata duplicate groups. Every file row is a display button that opens that file in the sidebar; duplicate-name groups show the persisted keeper (`đang chọn giữ`) in the list. Editing controls (listening, choose keeper, rename, metadata) live in the sidebar, not the main view. Duplicate groups render 30 at a time and auto-load more near the end; the duplicate scan itself still runs only when the user opens this mode.
-- Opening an album enters focus mode with a back button to the library; the compact top bar stays visible so **Công cụ** and the rest of the utilities remain reachable.
-- Browser history stores the album ID and `#album=<id>` so Back returns to the library view.
+- Opening the mode triggers a duplicate scan on demand when no report is loaded; **Quét lại** refreshes it. Byte, filename, and metadata duplicate groups are shown in compact tabs with counts.
+- Byte duplicates offer **Lưu trữ bản phụ** (verified archive to `_Duplicates_Archive`, with confirmation) and **Hoàn tác lưu trữ**. Metadata duplicates show persisted decision badges (`Giữ tất cả`, `Khác bản phát hành`, `Bỏ qua nhóm`) or decision buttons. Filename and metadata groups show the persisted keeper (`đang chọn giữ`) in the group header.
+- Main duplicate rows are display-focused buttons that open the track inspector for listening, keeper selection, rename, and metadata editing. Duplicate groups render 30 at a time and auto-load more near the end.
+- Quality-conflict cleanup archives and duplicate archives share the same rollback journal; **Hoàn tác lưu trữ** restores them from the **Lịch sử** panel or the duplicate tab toolbar.
 
-## Track drawer (universal sidebar tool)
+## Thư viện
 
-The track panel is a non-modal right-side panel available from the top-bar **Công cụ** button on every page and from quality table rows, album track rows, Library unassigned cards, and duplicate file rows. The main view stays interactive and display-focused while it is open, so users can browse, filter, or start scans without closing the panel:
+A music gallery with a segmented switch for **Album**, **Nghệ sĩ**, and **Bài hát**, plus search, a quality filter select, and (in song mode) a sort select `A → Z`, `Z → A`, or **Mới thêm** (newest mtime first, Vietnamese-aware collation). Search and filter changes update only the active gallery content so input focus is preserved.
 
-- header with title, smart subtitle (artist/album artist/album), **Đổi bài** button, and close button
-- when no track is selected: a searchable picker of all library tracks (title, artist, album, format, path, quality badge); choosing a row loads that track in the sidebar
-- audio preview using `/api/stream`
-- quality badge, format badge, score badge
-- primary action: analyze or re-analyze
-- secondary actions: write quality tag, measure and write ReplayGain
-- separate quiet destructive section: restore original tag
-- duplicate context section above the tabs when the open file belongs to a loaded duplicate group: lists every group member with track tags, path, keeper/recommended badges, and clickable rows that switch the sidebar audio to that file; actions **Chọn giữ bản này** / **Bỏ chọn giữ** persist the choice, plus shortcuts to **Đổi tên** and **Sửa metadata**
-- tabs:
-  - **Tổng quan**: compact verdict summary and file metadata, plus **Đổi tên tệp** and **Sửa metadata**. Rename opens an inline same-folder form that keeps the audio extension, refuses overwrites, and can be undone in **Sắp xếp**. The metadata editor loads embedded tags directly from the file and edits title, artist, album artist, album, track/disc numbers, year, genre, and composer. Missing title shows a filename-based placeholder suggestion; a collapsible **Tag gốc trong tệp** viewer lists raw tags; unsupported/corrupt formats fall back to read-only raw metadata. The metadata editor includes **Nhận diện từ âm thanh** with a **Nhận diện bài hát** button; when `Tự động nhận diện khi thiếu metadata` is on (default), recognition runs automatically if title or artist is empty, and a disabled notice replaces the controls when recognition is turned off. Matching candidates show source, match percentage, title/artist/album/year, and an **Điền vào form** button that fills the editable fields for review before saving.
-  - **Chất lượng**: verdict evidence, score, coverage, confidences, measured parameters, warnings, rule-by-rule status, and a collapsed technical block (LUFS, true peak, LRA, DR, crest factor, bit usage)
-  - **Phổ tần**: spectrogram thumbnail and an **Mở popup** button; clicking the image or button opens a centered popup dialog with zoom toggle, Escape-to-close, backdrop-to-close, focus return, and body scroll lock
+- **Album** (default): responsive cover grid of album cards with cover art (lazy/async image with generated glyph fallback), title, album artist/year, track count, and quality summary dot. Each card has a play/pause button (`Phát album`) and opens the album focus view on click.
+- **Nghệ sĩ**: artist cards with round avatar/cover fallback, album/track counts, play-all button, and click-through to the artist focus view.
+- **Bài hát**: every audio file (including metadata-less tracks) as a compact gallery row with cover, title, artist · album · format, quality flag, duration, play/pause button, and an overflow **⋯** button that opens the track inspector. Clicking the row/play button starts playback in the persistent player.
+- **Chưa gắn album — thiếu metadata**: files with no album tag and missing real title or artist never create a fake `Singles / Unknown Artist` album. They appear in a separate list below the album grid with **Thiếu tên bài** / **Thiếu nghệ sĩ** badges. The list shows 12 files at a time with lazy-more; clicking a file opens the inspector for tagging/renaming.
+- Lazy chunk sizes: albums 60, songs 200, unassigned 12, duplicate groups 30, quality rows 100, organizer rows 80. An `IntersectionObserver` with a ~500 px root margin clicks the chunk control automatically near the viewport, and explicit **Hiển thị thêm** buttons remain as fallback. Filtering/searching resets relevant limits so typing never renders the full library.
+- Cover images use `loading="lazy" decoding="async"`; spectrogram images use lazy/async loading; the persistent audio element uses `preload="none"`. Repeated cards/rows use CSS `content-visibility: auto` with intrinsic-size hints.
+- **Album focus**: back button to the library, hero cover, year, artist, track/duration/size summary, quality line, primary **Phát album**, and **Kiểm tra album** which starts a background job limited to that album and shows a progress strip. Below is the album track list with play buttons and **⋯** inspector buttons.
+- **Artist focus**: back button, hero avatar/cover, album list, primary **Phát tất cả**, and the artist's track list.
+- `/api/cover` responses send `Cache-Control: private, max-age=300`; generated spectrogram PNGs send `private, max-age=3600`. Both still generate/serve on demand only.
 
-The spectrum popup is a modal `role="dialog"` / `aria-modal="true"` surface on top of the non-modal side panel; Escape closes the popup first, then the panel. The low-value on-demand advanced diagnostics section was removed from the panel; its backend endpoint remains available for API callers.
+## Persistent music player
 
-The panel stays open when switching workspaces or opening albums. On viewports at least 1280 px wide, the panel is docked beside the app shell: content reserves its width instead of being covered. Narrower viewports overlay the panel without a backdrop or dimming, so the visible main view remains clickable. There is no focus trap; Tab moves freely between the panel and the main view. Escape closes the panel unless focus is inside a text field, and focus returns to the opening control only when focus was inside the panel.
+- A fixed bottom player bar spans every workspace, focus view, and the inspector. It stays hidden until the user plays something and does not pause when navigating between workspaces, opening/closing the inspector, opening albums/artists, or editing metadata.
+- A single persistent `Audio` object streams the current file through `/api/stream`. Common formats stream directly; ALAC `.m4a`, DSD, AIFF, WMA, APE, and other browser-unsupported formats are transcoded on demand to 48 kHz 16-bit WAV through FFmpeg.
+- Controls: shuffle, previous (restarts current track when past 5 seconds), play/pause, next, and repeat cycling off → all → one. Progress is a keyboard-accessible slider (`ArrowLeft`/`ArrowRight` ±5 s, `Home`/`End`) with current/total time; volume range slider; cover, title, artist/album; **Chi tiết** opens the inspector for the current track.
+- Queues come from the album, artist, or the currently filtered song list. Playing the active track toggles pause; track end advances respecting repeat/shuffle. Renaming the playing file rebinds the stream URL to the new path while preserving position and playback state.
+
+## Track inspector
+
+The right-side inspector (`<aside id="track-inspector">`) is a non-modal detail panel, not a modal drawer. It opens from:
+
+- the **⋯** button on quality table rows, gallery/song rows, album/artist track rows, and duplicate file rows,
+- **Chi tiết** in the player bar,
+- the **#track/<path>** deep link,
+- duplicate context or unassigned entries.
+
+On desktop ≥1181 px the main content reserves the 400 px panel width (`margin-right`); narrower viewports overlay the panel without dimming. The main view remains interactive while the inspector is open. Closing it never pauses or resets playback.
+
+Contents:
+
+- Header with cover, title, artist/album subtitle, **Đổi bài** (opens a searchable track picker), and close button.
+- Verdict band with quality badge, score, and summary; meta line with format, duration, size, filename.
+- Action row: primary **Phân tích chất lượng** / **Phân tích lại**, **Ghi tag chất lượng**, **Đo & ghi ReplayGain**, and quiet **Khôi phục tag gốc** (confirmed; backed up tags only).
+- **Nghe thử** waveform panel linked to the global player: play/pause this track, click the waveform to play/seek, and a live progress clip/time label. Playback continues if the inspector is closed or another workspace is opened.
+- Duplicate context section when the open file belongs to a loaded duplicate group: shows all group members, badges (`Đang mở`, `Đang chọn giữ`, `Đề xuất giữ`), click-to-switch listening, **Chọn giữ bản này** / **Bỏ chọn giữ** (persisted via `/api/duplicates/keeper`), **Đổi tên**, **Sửa metadata**, and a shortcut to **Sắp xếp → Bài trùng**.
+- Tabs (`role="tablist"`):
+  - **Tổng quan**: verdict summary, file details (path, filename, artist, album artist, album, year/disc/track, format, duration, size, sample rate/bit depth), **Đổi tên tệp** inline same-folder form (extension preserved, overwrite refused, journaled, undoable via **Lịch sử**), and **Sửa metadata** editor. The editor loads embedded tags directly, edits title, artist, album artist, album, track/disc numbers, year, genre, and composer, shows a filename-based placeholder hint, lists raw tags in a collapsible block, falls back to read-only for unsupported formats, and offers **Nhận diện từ âm thanh** with Chromaprint candidates and **Điền vào form**. When `Tự động nhận diện khi thiếu metadata` is on, opening the editor for a file missing title/artist auto-runs recognition; a disabled notice replaces recognition controls when recognition is off.
+  - **Chất lượng**: verdict evidence, score, coverage, confidence, declared codec/container/rate/depth, measured bandwidth, suspected source rate, warnings, collapsible technical measurements (LUFS, true peak, LRA, DR, sample peak, crest factor, bit usage), and rule-by-rule status.
+  - **Phổ tần**: lazy spectrogram thumbnail from `/api/spectrogram` with **Mở popup**; clicking the image or button opens the centered popup dialog with zoom toggle, Escape/backdrop close, focus trap/return, and body scroll lock.
+
+Escape closes the spectrogram popup first, then the apply modal, then the history side panel, then the inspector (unless focus is inside a text field). Rename and metadata saves do not close the inspector; the library, duplicates, and player state refresh in place.
+
+## Settings
+
+The Settings icon or `#settings` opens a two-column card layout; the left column stacks **Kho nhạc**, **Navidrome / Subsonic**, and **Ghi tag & hoàn tác**; the right column stacks **Tính năng & nhận diện** and **Smart Playlist**.
+
+- **Kho nhạc**: refresh status, vault/cache paths, album/track/size totals, version, and a light/dark toggle button.
+- **Navidrome / Subsonic**: URL, username, password (write-only; server stores it with mode `0600`), save/test/scan/scan-status actions, full-scan checkbox, and disconnect. The top-bar pill reflects unconfigured/configured/connected/error states.
+- **Ghi tag & hoàn tác**: explains tag backups and restores all saved tags with confirmation; logs to history.
+- **Tính năng & nhận diện**: `fpcalc` availability and status badge (`Sẵn sàng`, `Đang tắt`, `Thiếu fpcalc`), custom switch toggles saving immediately (`Bật nhận diện bài hát (Chromaprint)`, `Tự động lập chỉ mục thư viện`, `Tự động nhận diện khi thiếu metadata`, `Tra AcoustID trực tuyến`), indexed track count/progress/last-index time, background **Cập nhật chỉ mục** / **Lập chỉ mục thư viện** action, refresh status, and a collapsed AcoustID client key disclosure.
+- **Smart Playlist**: load, retry, and install `.nsp` playlist templates with installed state.
+
+## Lịch sử & hoàn tác
+
+The **Lịch sử** utility opens a right-side slide-over panel with backdrop:
+
+- **Thao tác gần đây** lists up to 20 in-session actions with timestamp and the matching undo button when applicable: organizer apply, rename, duplicate archive, conflict cleanup, and tag rollback. In-session log entries drive the same API rollback endpoints.
+- **Khôi phục từ journal** always exposes direct controls for **Khôi phục vị trí cũ** (`organize-rollback`), **Hoàn tác lưu trữ** (`rollback-dupes`), and **Khôi phục toàn bộ tag** (`rollback-all-tags`).
+- Undo actions confirm once, refresh the library and duplicate report, rebuild the active workspace, and update the panel. Escape or backdrop closes the panel.
 
 ## States and feedback
 
 - Empty, loading, error, and success states explain what happened and offer a next action where possible.
-- Toasts appear in the bottom-right with a close button and auto-dismiss.
-- Destructive actions ask for confirmation and are separated or styled quietly.
-- Active jobs poll once per second; recognition index progress polls every 1.5 seconds while running, and completed jobs stop polling and show export links.
-- Recognition toggles in Settings save immediately and update the status; inline organize recognition shows a loading state then candidates; batch recognition shows per-item counts, a progress bar, and a **Dừng** button; a summary notice and rebuilt plan follow completion.
-- Sorting and filtering keep input focus by updating only the table or list container where practical.
+- Toasts appear in the bottom-right (above the player when it is open), include a close button, use tone colors plus text, and auto-dismiss.
+- Destructive actions ask for confirmation and are styled quietly or separated.
+- Active scan/recognition/quick-check jobs poll without blocking navigation; recognition index polling runs while active; completed jobs stop polling and expose export links.
+- Recognition toggles save immediately and update status; inline organizer recognition shows loading then candidates; batch recognition shows per-item counts, progress, and **Dừng**, then a summary notice and rebuilt plan.
+- Inline text/search inputs re-render only the affected list/table container where practical so focus is preserved.
+
+## User-flow state machine
+
+The interactive UI is driven by explicit state transitions that were verified end-to-end in a browser harness against a temporary vault:
+
+| Area | States and transitions |
+| --- | --- |
+| App shell | `boot/loading` → `quality loaded`; primary tabs switch `quality` ↔ `organize(plan)` ↔ `library(albums)`, utilities open `settings` and `history panel`; hash deep links restore the same state; `popstate` follows the same transitions |
+| Quality scan | `idle` → `job QUEUED/RUNNING` ↔ live merge into table → `COMPLETED` / `CANCELLED` / `FAILED`; filter/search/sort updates only results; row click → `inspector loading` → `overview` |
+| Library | `albums` ↔ `artists` ↔ `songs`; filter/search/sort update content; card → `album focus` / `artist focus` → `library back`; play → `player active` (not paused by tab/inspector/focus changes); lazy-more expands chunks |
+| Organizer plan | `empty` → `busy(reading metadata)` → `plan(READY/REVIEW/CONFLICT/UNCHANGED)` → `edit saved` / `recognition candidates → metadata applied → plan rebuilt` / `quick check running → comparison ready → resolve → plan rebuilt` → `apply modal` → `applying` → `applied` (library refreshed, history logged) → `rollback` restores plan/files |
+| Duplicates | `unloaded` → `loading` → `report(byte/name/meta tabs)` → `keeper chosen/cleared` or `decision saved` → `archive confirmed → archived` → `rollback restored`; file row opens inspector with duplicate context |
+| Inspector | `closed` → `loading` → `overview` ↔ `quality` ↔ `spectrum` ↔ `metadata editor` ↔ `rename form`; duplicate context click switches track; **Đổi bài** opens `picker`; Spectrum popup opens/closes independently; Escape closes inspector/history/modal in order; close never changes `player.playing` |
+| Player | `hidden` → `playing` ↔ `paused`; `next/prev/shuffle/repeat` transition queue position/repeat mode; `seek` updates audio time; rename rebinds path and keeps `playing`; audio continues across all UI state changes |
+| Settings | `loading recognition` → `ready`; toggles persist immediately; Navidrome `draft` → `test`/`saved`/`disconnected` updates the top-bar pill; playlists load/install; deep link `#settings` works |
 
 ## Accessibility
 
-- Visible focus outlines use `--focus-ring` and are not removed.
-- Icon-only buttons have `aria-label` and `title`.
-- The top-bar **Công cụ** button uses `aria-expanded` and updates its accessible label when the sidebar opens and closes.
+- Visible focus outlines use `--accent` / `--focus-ring` and are not removed.
+- Icon-only buttons have `aria-label` and `title`; active toggle/icon buttons update their labels.
 - Status uses text and shape plus color, never color alone.
-- Active navigation sets `aria-current="page"`.
-- Filter chips use `aria-pressed`; tabs use `role="tablist"`, `role="tab"`, and `aria-selected`.
-- The track panel is an `<aside>` landmark labelled with `aria-labelledby`, not a modal dialog.
-- The spectrogram popup uses `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, a focus trap between its controls, and returns focus to the trigger on close.
-- Track rows are reachable by keyboard with Enter/Space.
-- `prefers-reduced-motion` disables spinner and progress transitions.
+- Active navigation sets `aria-current="page"`; segmented mode buttons use `aria-pressed`; tabs use `role="tablist"`, `role="tab"`, and `aria-selected`.
+- The inspector is an `<aside>` landmark labelled with `aria-label`, not a modal dialog; the history panel is a labelled `<aside>`.
+- The spectrogram modal uses `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, a focus trap between its controls, and returns focus to its trigger. The apply modal is a labelled dialog with initial focus on the confirm button.
+- Gallery track rows, album/artist cards, and unassigned rows are keyboard reachable (Enter/Space).
+- Player progress supports keyboard arrows/Home/End; volume and range inputs are labelled.
+- Filter chips use `aria-pressed`; the player has a labelled toolbar region.
+- `prefers-reduced-motion` disables spinner and transition animations.
 
 ## Responsive layout
 
-- Desktop content max width is 1280 px with a sticky 56 px top bar. While the drawer is docked on wider desktop viewports, the top bar compacts utility buttons to icons to avoid wrapping.
-- At <= 900 px the top bar wraps, the settings two-column grid stacks, the organizer switches to one column, album hero and detail grids stack, and the track panel narrows with the viewport; at <= 520 px it becomes full width.
-- Track tables switch from columns to labeled cards at <= 720 px, so verdicts and scores stay on screen without horizontal scrolling.
-- The organizer side panel is sticky on desktop with a viewport-bound max height and its own vertical scroll when content is taller than the screen.
-- The scan bar uses full-width mode and folder fields on phones; placeholders are short examples while the help text below explains path rules.
-- Verified at 280, 320, 390, 768, 1024, 1050, and 1440 px widths in light and dark themes, including short desktop viewports.
+- Desktop content max width is 1280 px (view max 1240 px) under a sticky 52 px top bar. At ≥1181 px the inspector docks beside the shell by reserving its 400 px width; at ≤1180 px it becomes an overlay without backdrop/dimming; at ≤760 px it is full width below the top bar and the player becomes a compact two-row bar.
+- At ≤900 px the settings grid stacks, the album grid drops to 3 columns, gallery quality flags hide, and Navidrome pill text collapses to its dot with an accessible label.
+- At ≤760 px the top bar keeps brand mark, scrollable tabs, icon utilities; scan/setup rows stack, the organizer plan rows wrap, compare grids stack, and the player's volume hides while progress stays full width.
+- At ≤560 px the album grid is 2 columns, durations hide in song rows, field rows stack, and unassigned rows become vertical cards.
+- The main content gets bottom padding when the persistent player is visible so the last rows and apply bar remain reachable; toasts move above the player.
+- Verified at 390 px (library, organizer, settings, inspector — zero horizontal overflow) and 1440 px (all workspaces, focus views, inspector, settings, light/dark), with light and dark screenshot review.

@@ -23,13 +23,13 @@ Album artist resolution (`_resolve_album_artists` in `core/organizer.py`, shared
    - no artist info -> leave empty until fallback (`Unknown Artist`)
 4. Album grouping keys on the normalized album title; missing or inconsistent year tags do not split one album, while the release-compatibility checks above prevent unrelated same-title releases from merging.
 
-Tracks with a real title and artist tag but no album tag are grouped under `Singles` for their artist. Files with no album tag that also lack a real title or artist tag are not assigned to a fake album card: they stay in the `tracks` list with `album_id = null` and `album = ''`, appear in the Library **Chưa gắn album — thiếu metadata** display list with missing-tag badges, are still searchable and available in the sidebar picker, and remain outside organized album folders.
+Tracks with a real title and artist tag but no album tag are grouped under `Singles` for their artist. Files with no album tag that also lack a real title or artist tag are not assigned to a fake album card: they stay in the `tracks` list with `album_id = null` and `album = ''`, appear in the Library **Chưa gắn album — thiếu metadata** display list with missing-tag badges, are still searchable and available in the inspector track picker, and remain outside organized album folders.
 
 Albums receive a stable short ID from album artist and album title. Each album also gets `cover_track` when a standard cover image exists in the track folder (`cover.jpg`, `folder.jpg`, `front.png`, `AlbumArt.jpg`, etc.). The API serves it through `/api/cover`.
 
 ### Song list view
 
-The Library **Bài hát** view lists every track returned by `GET /api/library`, including tracks with `album_id = null`. Columns are Artist — Album — Song (with format, quality badge, and file mtime date); missing-album files show `Chưa gắn album`, untagged files show `Thiếu tên bài` / `Thiếu nghệ sĩ`, and every row opens that track in the universal sidebar. Sort options are A → Z, Z → A (Vietnamese collation over artist, album, title, filename, path), and **Mới thêm** (descending `mtime_ns`, then A → Z). The list renders the first 200 matching tracks with **Hiển thị thêm**, and library search/quality chips apply to it.
+The Library **Bài hát** view lists every track returned by `GET /api/library`, including tracks with `album_id = null`. Rows are compact music-gallery entries with cover, play/pause button, title, artist · album · format, quality flag, duration, and a **⋯** button that opens the track inspector; missing-album files show `Chưa gắn album`, and untagged files include `Thiếu tên bài` / `Thiếu nghệ sĩ`. Clicking the row or play button starts playback in the persistent bottom player. Sort options are A → Z, Z → A (Vietnamese collation over artist, album, title, filename, path), and **Mới thêm** (descending `mtime_ns`, then A → Z). The list renders the first 200 matching tracks with **Hiển thị thêm** and auto-load, and library search/quality select apply to it. The separate **Album** and **Nghệ sĩ** modes show cover-card galleries with play buttons and album/artist focus views.
 
 Quality results from `audio_scoring.sqlite` are attached only when engine signature, rule version, and file stats still match. Tracks without a current result are shown as `Chưa kiểm tra`.
 
@@ -96,14 +96,14 @@ Limitations:
 - Source folders left completely empty after moves are removed; folders containing untagged files or sidecars remain.
 - Moving a file changes its path and ctime; the quality result and recognition index entry are remapped in the database, but any external tool keyed by the old path will not know the new path.
 
-## Sidebar rename
+## Inspector rename
 
-`POST /api/files/rename` (body `filepath`, `filename`) renames one audio file in its current folder from the universal sidebar tool:
+`POST /api/files/rename` (body `filepath`, `filename`) renames one audio file in its current folder from the track inspector:
 
 - Paths resolve through `vault_path`; escaping the vault returns 403 and symlink sources are rejected.
 - The new name is a plain filename (no `/`, `\`, control characters, reserved Windows names, leading dot, or trailing dot/space), keeps the original audio extension, and is limited to 255 UTF-8 bytes. If no extension is supplied, the original one is appended.
 - A destination that already exists or is a symlink returns 409 and is never overwritten; renaming to the current name is rejected.
-- The move uses the same `execute_tiering` journal and `.metadata_organize_rollback.json` as the organizer, so **Khôi phục vị trí cũ** in **Sắp xếp** restores it.
+- The move uses the same `execute_tiering` journal and `.metadata_organize_rollback.json` as the organizer, so **Khôi phục vị trí cũ** in **Lịch sử** restores it. If the renamed file is currently playing, the persistent player rebinds to the new path at the same position without pausing.
 - The saved quality result, recognition fingerprint index entry, and original-tag backup record are remapped to the new relative path, the open organize preview is cleared, the library snapshot is invalidated, and one Navidrome scan is requested when configured.
 - The Library duplicate report is reloaded by the UI after rename or metadata save so duplicate-name groups and keeper choices reflect the changed files.
 
@@ -133,7 +133,7 @@ The CLI prints status counts and changes. `--execute` only moves `READY` items.
 
 ## Duplicates
 
-The library view has an **Album / Bài trùng** toggle. `GET /api/duplicates` runs `core/dedup.py`, which finds:
+Duplicates live inside **Sắp xếp** as the **Kế hoạch / Bài trùng** mode switch (`#organize/duplicates`), not in the Library workspace. `GET /api/duplicates` runs `core/dedup.py`, which finds:
 
 - byte-identical files by size, 4 KB header hash, and full MD5
 - same filename in different folders
@@ -141,9 +141,11 @@ The library view has an **Album / Bài trùng** toggle. `GET /api/duplicates` ru
 
 Byte-duplicate archival is verified: the app rechecks SHA-256 against the kept copy, refuses to archive the last copy of a group, journals the move before touching the file, and stores archived files under `_Duplicates_Archive/<id>/...`. Restore verifies hashes and refuses to overwrite existing files. Other duplicate groups are review candidates and cannot be auto-archived. Decisions (`keep_both`, `different_edition`, `ignore`) are stored in `duplicate_review.sqlite` and tied to vault, group membership, and file stamps, so changed groups need a new decision.
 
-Same-name duplicate review happens in the universal sidebar tool:
+Same-name and metadata duplicate review happens in the track inspector opened from the duplicate list:
 
-- The **Bài trùng → Trùng tên** main view is display-focused; each file row is clickable and opens that file in the sidebar.
-- The sidebar lists every member of the loaded duplicate-name group. Clicking a row switches the audio player to that file so candidates can be listened to in order. The sidebar also offers **Đổi tên** and **Sửa metadata** for the open file.
-- **Chọn giữ bản này** / **Bỏ chọn giữ** persists the selected keeper path through `POST /api/duplicates/keeper` in the `keepers` table of `duplicate_review.sqlite`, keyed by vault and group review key. The main list and sidebar show `Đang chọn giữ` for the chosen file; recommended-keep ordering remains when no keeper is chosen.
+- **Sắp xếp → Bài trùng** has byte, filename, and metadata tabs with counts (`Trùng byte`, `Trùng tên`, `Trùng metadata`). Main lists are display-focused; each file row is clickable and opens that file in the inspector.
+- The inspector duplicate context lists every member of the loaded group. Clicking a row switches playback to that file so candidates can be listened to in order; the inspector also offers **Đổi tên** and **Sửa metadata** for the open file and a shortcut back to **Sắp xếp → Bài trùng**.
+- **Chọn giữ bản này** / **Bỏ chọn giữ** persists the selected keeper path through `POST /api/duplicates/keeper` in the `keepers` table of `duplicate_review.sqlite`, keyed by vault and group review key. The main duplicate list and inspector show `Đang chọn giữ` for the chosen file; recommended-keep ordering remains when no keeper is chosen.
+- Metadata duplicate groups support persisted decisions `keep_both` (**Giữ tất cả**), `different_edition` (**Khác bản phát hành**), and `ignore` (**Bỏ qua nhóm**) via `POST /api/duplicates/decision`; the group header shows the saved decision badge.
+- Byte duplicates can be archived with **Lưu trữ bản phụ** after confirmation and restored with **Hoàn tác lưu trữ** from the duplicate toolbar or **Lịch sử**. Quality-conflict cleanup archives share the same rollback journal.
 - Keeper selections and decisions are tied to the same group membership/file-stamp key, so renaming or editing a member changes the group key and requires a fresh choice.

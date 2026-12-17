@@ -78,7 +78,7 @@ export ACOUSTID_CLIENT_KEY="your-client-key"
 ### Track panel metadata editor
 
 1. Open a track from the quality table or library.
-2. In the track panel, open **Tổng quan → Sửa metadata**.
+2. In the track inspector, open **Tổng quan → Sửa metadata**.
 3. If the title or artist tag is empty and `auto_recognize` is on (default), **Nhận diện bài hát** runs automatically when the editor opens. It can also be started/re-run manually with the button in **Nhận diện từ âm thanh**.
 4. Review the candidate cards:
    - source badge: **Thư viện** (local match) or **AcoustID**
@@ -92,7 +92,7 @@ If no candidate is found, the result box lists helpful hints such as missing Aco
 
 ### Organize view
 
-Recognition is available directly on REVIEW items in **Sắp xếp** without opening the track panel:
+Recognition is available directly on REVIEW items in **Sắp xếp** without opening the track inspector:
 
 - Each `REVIEW` row has a **Nhận diện Chromaprint** button. Clicking it runs recognition inline and shows candidate cards under the row; **Điền metadata** writes the selected candidate's non-empty fields to the file, refreshes the library, and rebuilds the organize preview automatically.
 - The plan header has **Nhận diện thiếu metadata (N)** when REVIEW items lack title or artist. It processes the REVIEW items in the current filtered view one by one, with a progress bar and **Dừng** button.

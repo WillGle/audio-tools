@@ -11,7 +11,7 @@ uv sync --extra dev
 uv run pytest -q
 ```
 
-Current result: **75 passed**.
+Current result: **79 passed**.
 
 Environment used for the latest run: Linux x86_64 (NixOS development host), Python 3.13, FFmpeg/ffprobe 8.1.3, FLAC 1.5.0. Chromaprint `fpcalc` 1.6.0 and `rsgain` were installed in the user Nix profile; pytest recognition tests mock `fpcalc` and AcoustID HTTP responses instead of depending on host tools, and tests requiring optional tools not on `PATH` gracefully skip or report missing tools. Real `fpcalc` flows were verified separately with local Playwright and in the Docker image (see below).
 
@@ -92,35 +92,31 @@ Memory remains bounded for these inputs because PCM is streamed. This is not a l
 
 ## UI verification
 
-The new UI was checked in headless Chromium with Playwright at desktop and mobile sizes during development:
+The redesigned UI3 frontend was verified with headless Firefox using same-origin test harnesses against a real Uvicorn server and fresh temporary vaults, plus screenshot inspection.
 
-- views tested: quality dashboard, library albums, album focus view, track panel (overview/quality/spectrum), spectrogram popup, organizer preview, settings
-- widths tested: 320, 390, 768, 1050, 1440 px
-- light and dark themes
-- no page-level horizontal overflow at tested widths
-- no console or page errors after favicon and cover handling fixes
-- table scrolls inside its wrapper on small screens
-- all buttons and inputs have visible text or accessible names
-- font stacks prefer Vietnamese-capable fonts and organizer path boxes use the sans stack
-- plan review grouping by destination album folder, with metadata-less rows kept outside the album layout
-- zero-move notice when all eligible files are already aligned and remaining rows need metadata; failed preview clears the stale plan
-- latest library/sidebar/duplicate smoke in a temporary vault at 1440 px:
-  - Library showed separate album cards plus **Chưa gắn album — thiếu metadata** cards for untagged files (no fake `Singles / Unknown Artist` card); searching `minh` returned the matching unassigned card with **Thiếu tên bài** / **Thiếu nghệ sĩ** badges and no fake album
-  - top-bar **Công cụ** opened the sidebar picker on Settings, persisted the selected track across Quality/Settings/Library/album focus, closed via the top bar, and switched tracks from the picker; album focus kept the top bar and tools reachable
-  - clicking a Library unassigned card or duplicate-name file opened the sidebar; duplicate context listed both same-name files, switching rows changed the sidebar track, **Chọn giữ bản này** persisted and reflected in both sidebar and main list, **Đổi tên** renamed in place (group disappeared after rename), and **Sửa metadata** saved and refreshed the drawer title; zero console or page errors
-- 390 px follow-up spot check: Library unassigned list, full-width sidebar, and duplicate-name sidebar context had zero horizontal overflow; the top-bar tools button remained visible; zero console or page errors
-- batch recognition status layout check: the notice body now spans the full notice width, the progress bar matches that width, and the **Dừng** button keeps the same right-edge position when the status/current-file text changes from short to long; zero console or page errors
-- organize conflict cleanup smoke in a temporary vault at 1440 px:
-  - preview showed a `CONFLICT` item with a quality panel stating **Chưa quick check**; **Quick check chất lượng (2 tệp)** started a BALANCED job with progress/cancel and then reported **Có thể dọn theo chất lượng**
-  - panel displayed both files with roles, verdicts/scores (`Lossless CD` vs `Fake Hi-Res — padding bit`), **Nên giữ** / **Nên xóa** badges; the quality-only checkbox filtered to the actionable conflict; **Xóa bản kém** moved the weaker destination into `_Duplicates_Archive`, rebuilt the plan so the winning source became `READY` for `Divide/04 - Shape Of You.flac`, and showed the success message; zero console or page errors
-- library song-list smoke in a temporary vault at 1440 px and 390 px:
-  - segmented switch showed **Album / Bài hát / Bài trùng**; **Bài hát** listed all 4 files with headers `Nghệ sĩ`, `Album`, `Bài hát`, `Định dạng`, `Chất lượng`, `Thêm`
-  - **A → Z** ordered Alpha Artist → Beta Artist → Unknown Artist; **Z → A** reversed it; **Mới thêm** ordered newest mtime first and displayed dates; search filtered the list; clicking a row opened that track in the sidebar; zero horizontal overflow at 390 px and zero console or page errors
-- lazy-loading smoke in a temporary 225-file vault at 1440 px and 390 px:
-  - Quality table rendered 100 rows initially and auto-loaded on scroll to 200; album grid rendered 60 of 75 cards and auto-loaded to 75; unassigned list rendered 12 of 15 and auto-loaded to 15; song list rendered 200 of 225 and auto-loaded to 225; organizer preview rendered 80 rows and auto-loaded to 160 on scroll; duplicate-name tab rendered 30 of 35 groups and auto-loaded to 35
-  - cover images reported `loading="lazy"` and `decoding="async"`; zero horizontal overflow at 390 px for the song list and zero console or page errors
-- latest recognition flow with real Chromaprint (`fpcalc` 1.6.0) in a temporary vault: startup auto-indexed the tagged library track; all four Settings toggles were checked by default; Settings rendered as two top-aligned columns on desktop with zero horizontal overflow at 390 px; the metadata editor auto-recognized an untagged copy at 100%; Organize per-row **Nhận diện Chromaprint** → **Điền metadata** and bulk **Nhận diện thiếu metadata** both applied metadata (2/2) and rebuilt the plan; zero console or page errors
-- an earlier recognition flow (index → metadata editor **Nhận diện bài hát** → **Điền vào form** → save) was also verified end-to-end with real Chromaprint in the Docker image at 1440 px and 390 px
+Final browser verification (state-machine flow, 131 checks passed, 0 page errors):
+
+- boot → default **Kiểm tra** workspace, three primary tabs, top-bar utilities, player/inspector initially hidden, library loaded
+- quality scan `active → COMPLETED`, live badges/stats merged into rows, filter/search/sort transitions, inspector loading → overview → quality → spectrum, spectrogram popup Escape order, metadata editor cancel
+- library **Album / Nghệ sĩ / Bài hát** galleries, album/artist focus views, unassigned metadata list, album scan job completion, song filter/sort/search, song row **⋯** vs play actions
+- persistent player: play from artist focus, playback across workspace/inspector changes, player **Chi tiết** inspector, pause/resume, next/prev, shuffle, repeat off/all/one/off, pointer and keyboard seek, volume, looped playback across rename/organizer/duplicate flows
+- inspector waveform play, rename while playing, history undo rename restoring both library and playing path, history panel Escape/backdrop close
+- organizer plan `READY/REVIEW/CONFLICT` mix, status filter hash sync, inline edit/cancel, batch recognition cancel-confirm + completion, quick-check ready conflict, conflict cleanup archive + history undo, apply modal Escape cancel, apply moving READY file, history undo organizer rollback, and playing-track path remap across both apply and rollback (including audio continuing)
+- duplicates mode report with byte/name/meta counts, byte archive + toolbar rollback, filename duplicate inspector context, keeper selection/clearing, metadata decision badge, playback continuing throughout
+- settings 5 cards, theme toggle persistence, recognition switch immediate save/restore, Navidrome save → pill configured, failed test → pill error, disconnect → pill reset; playlists loaded
+- deep links `#library/artists`, `#library/songs` + browser Back, `#organize/duplicates`, `#quality/lossy`, legacy `#album=<id>`, `#track/<path>`; history journal controls
+- 390 px responsive checks for library, settings, organizer, and inspector with zero horizontal overflow; 1440 px main flow
+- light/dark screenshot review covered quality-scanned, organize, duplicates, library gallery, album focus, artist focus, song list, inspector overview/quality, settings, dark library/quality; Settings switches verified visually after CSS fix
+- additional smoke harnesses exercised quality metadata/tag/revert, organizer inline recognition, conflict cleanup rollback, duplicate meta decisions, settings deep links, and lazy-more loading; zero page errors
+
+Static checks also run in CI:
+
+```bash
+node --check static/app.js
+python scripts/check_ui.py
+```
+
+`scripts/check_ui.py` parses the HTML, checks duplicate IDs, verifies every CSS variable used in `style.css` exists in `tokens.css`, checks dark-mode tokens exist, verifies Vietnamese-friendly font stacks, and rejects hard-coded hex/rgb/hsl colors in `style.css`.
 
 Static checks also run in CI:
 
@@ -139,7 +135,7 @@ python scripts/check_ui.py
 - PowerShell 5.1 scripts, the PyInstaller spec, and the Inno Setup script are built and smoke-tested on `windows-latest` by `.github/workflows/build.yml` (self-test, headless server health, static page, synthetic WAV analysis, silent install, in-place upgrade, silent uninstall keeping data). They are not compiled on the Linux development host.
 - Both workflow YAML files and `docker-compose.yml` parse as valid YAML.
 - Real `fpcalc` recognition test inside the Docker image: indexed a tagged FLAC and matched an untagged copy of the same audio at 100%, returning title/artist/album/year fields. The latest local Playwright smoke used the host-installed `fpcalc`; rebuild the Docker image to pick up the latest default-on toggles and organize-view recognition UI.
-- Python test suite: 75 passed, including desktop launcher tests, metadata editor tests, collaboration album grouping tests, album-only organizer tests, sidebar rename/journal/remap tests, duplicate keeper tests, organizer conflict quality-cleanup tests, recognition config/default tests, and recognition tests.
+- Python test suite: 79 passed, including desktop launcher tests, metadata editor tests, collaboration album grouping tests, album-only organizer tests, same-folder file rename/journal/remap tests, duplicate keeper tests, organizer conflict quality-cleanup tests, recognition config/default tests, and recognition tests.
 - The GitHub workflows run Python tests for 3.11 and 3.13, frontend checks, Docker build with health smoke check, multi-arch image publish to GHCR on main/tags, and Windows installer build/release attachment.
 
 ## Known limits
