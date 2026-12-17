@@ -200,6 +200,27 @@ def execute_tiering(vault_dir, plan_items, mode='symlink', *, rollback_name='.va
         return _execute_tiering(vault_dir, plan_items, mode, rollback_name)
 
 
+def _prune_empty_parents(root, relative_paths):
+    """Remove empty source folders after a move, never touching the vault root."""
+    root = Path(root).resolve()
+    removed = 0
+    for relative in relative_paths:
+        try:
+            directory = (root / relative).parent
+        except (TypeError, ValueError):
+            continue
+        while directory != root and directory.is_relative_to(root):
+            if directory.is_symlink():
+                break
+            try:
+                directory.rmdir()
+            except OSError:
+                break
+            removed += 1
+            directory = directory.parent
+    return removed
+
+
 def _execute_tiering(vault_dir, plan_items, mode, rollback_name):
     if mode not in ('symlink', 'move'):
         raise ValueError('Chế độ phải là symlink hoặc move')
@@ -211,6 +232,7 @@ def _execute_tiering(vault_dir, plan_items, mode, rollback_name):
         raise ValueError('Tệp rollback không hợp lệ')
     success_count = 0
     errors = []
+    moved_sources = []
     for item in plan_items:
         try:
             src = vault_path(vault_dir, item['original_path'])
@@ -233,12 +255,15 @@ def _execute_tiering(vault_dir, plan_items, mode, rollback_name):
                 records.append({'original': str(src), 'moved_to': str(dst)})
                 _write_rollback(rollback_file, records)
                 shutil.move(src, dst)
+                moved_sources.append(item['original_path'])
             success_count += 1
         except Exception as exc:
             errors.append(f"{item.get('original_path', '?')}: {exc}")
+    removed_folders = _prune_empty_parents(vault_dir, moved_sources)
     return {
         'success': not errors, 'mode': mode,
         'success_count': success_count, 'error_count': len(errors),
+        'removed_empty_folders': removed_folders,
         'errors': errors, 'target_base': str(target_base),
         'message': f'Đã xử lý {success_count} tệp; {len(errors)} lỗi.'
     }

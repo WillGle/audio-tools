@@ -1,10 +1,10 @@
 """Album-centric metadata organization.
 
-Albums are grouped by ALBUMARTIST (falling back to a shared artist when all
-tracks agree, otherwise Various Artists) so a collaboration album is never
-scattered across per-track artist folders.  Destination layout:
+Tracks with usable metadata are moved into an album folder directly under the
+vault; files missing title/artist metadata stay in place outside that layout.
+No per-artist folder is created.  Destination layout:
 
-    <AlbumArtist>/<Album>/<Track> - <Title>.<ext>
+    <Album>/<Track> - <Title>.<ext>
 
 Files are only moved after preview/confirmation; every move is journaled for
 rollback.
@@ -383,13 +383,13 @@ def metadata_plan(root, folder='', filename_format=DEFAULT_FILENAME_FORMAT):
             if len((filename + Path(item['original_path']).suffix).encode('utf-8')) > 255:
                 raise ValueError('Tên đề xuất dài quá 255 byte; hãy rút gọn mẫu hoặc metadata.')
             album_folder = clean_name(album) if album else 'Singles'
-            destination = root / clean_name(album_artist) / album_folder / (filename + Path(item['original_path']).suffix)
+            destination = root / album_folder / (filename + Path(item['original_path']).suffix)
             destination = vault_path(root, destination)
             item['dest_path'] = str(destination.relative_to(root))
             item['status'] = 'UNCHANGED' if destination == root / item['original_path'] else 'READY'
-            notes = ['Album gom theo album artist.'] if key is not None and album_artists[index] == album_artist else []
+            notes = ['Gom vào thư mục album.'] if key is not None else []
             if not item['albumartist'] and album_artists[index] == 'Various Artists':
-                notes.append('Album nhiều nghệ sĩ, không có ALBUMARTIST: gom vào Various Artists.')
+                notes.append('Album nhiều nghệ sĩ, không có ALBUMARTIST: gom chung một album.')
             item['reason'] = 'Đã đúng vị trí.' if item['status'] == 'UNCHANGED' else (
                 ' '.join(notes) or 'Đổi tên và sắp xếp từ tag.')
             if not album:
@@ -399,7 +399,7 @@ def metadata_plan(root, folder='', filename_format=DEFAULT_FILENAME_FORMAT):
             item['dest_path'] = None
 
     plan = {'folder': str(source.relative_to(root)) if source != root else '',
-            'filename_format': filename_format, 'layout': 'AlbumArtist/Album/Track - Title',
+            'filename_format': filename_format, 'layout': 'Album/Track - Title',
             'items': raw_items, 'total': len(raw_items)}
     refresh_plan(root, plan)
     return plan

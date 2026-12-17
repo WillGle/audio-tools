@@ -1179,13 +1179,13 @@ function renderOrganizeView() {
     : indexRunning ? 'Chromaprint đang lập chỉ mục…'
       : `Nhận diện thiếu metadata (${missingReview})`;
   const planHint = plan && counts && counts.READY === 0
-    ? `<div class="notice info plan-hint"><span>Không có tệp nào cần di chuyển hoặc đổi tên.${counts.UNCHANGED ? ` ${counts.UNCHANGED} tệp đã đúng vị trí.` : ''}${counts.REVIEW ? ` ${counts.REVIEW} tệp Cần xem xét được giữ nguyên${missingReview ? ` (${missingReview} thiếu metadata)` : ''}; hãy bổ sung metadata rồi xem trước lại.` : ''}</span></div>`
+    ? `<div class="notice info plan-hint"><span>Không có tệp nào cần di chuyển hoặc đổi tên.${counts.UNCHANGED ? ` ${counts.UNCHANGED} tệp đã đúng vị trí.` : ''}${counts.REVIEW ? ` ${counts.REVIEW} tệp Cần xem xét được giữ nguyên bên ngoài${missingReview ? ` (${missingReview} thiếu metadata)` : ''}; hãy bổ sung metadata rồi xem trước lại.` : ''}</span></div>`
     : '';
   $('#view').innerHTML = `
     <div class="page-head">
       <div>
         <h1>Sắp xếp theo album</h1>
-        <p class="page-sub">Bố cục đích <code>AlbumArtist/Album/Track - Title</code>. Album nhiều ca sĩ gom theo ALBUMARTIST hoặc Various Artists; không ghi đè và có thể hoàn tác.</p>
+        <p class="page-sub">Bố cục đích <code>Album/Track - Title</code>. Chỉ tệp có metadata mới được xếp vào thư mục album; tệp thiếu metadata giữ nguyên bên ngoài; không tạo thư mục theo nghệ sĩ, không ghi đè và có thể hoàn tác.</p>
       </div>
     </div>
     <div class="organize-layout">
@@ -1236,7 +1236,7 @@ function renderOrganizeView() {
           <div class="section-head padded bordered-bottom">
             <div>
               <h2>Kế hoạch sắp xếp · ${plan.total} tệp</h2>
-              <p class="wt-meta">${esc(plan.layout || 'AlbumArtist/Album/Track - Title')}${plan.folder ? ` · Thư mục: ${esc(plan.folder)}` : ' · Toàn bộ kho'}</p>
+              <p class="wt-meta">${esc(plan.layout || 'Album/Track - Title')}${plan.folder ? ` · Thư mục: ${esc(plan.folder)}` : ' · Toàn bộ kho'}</p>
             </div>
             <div class="row">
               ${plan && missingReview ? `<button class="wt-button" type="button" data-action="organize-recognize-batch" ${recBlocked ? 'disabled' : ''}>
@@ -1490,14 +1490,23 @@ function renderOrganizeGroups() {
   }
   const groups = new Map();
   for (const item of items) {
-    const key = `${item.album_artist || '?'}\u0000${item.album || 'Singles'}`;
-    if (!groups.has(key)) groups.set(key, { album_artist: item.album_artist || 'Unknown Artist', album: item.album || 'Singles', items: [] });
+    const destFolder = item.dest_path ? item.dest_path.split('/')[0] : '';
+    const key = destFolder || '__review__';
+    if (!groups.has(key)) {
+      groups.set(key, {
+        label: destFolder || 'Chưa đủ metadata — giữ nguyên',
+        reviewOnly: !destFolder,
+        items: [],
+      });
+    }
     groups.get(key).items.push(item);
   }
-  container.innerHTML = Array.from(groups.values()).map((group) => `
+  const orderedGroups = Array.from(groups.values()).sort((a, b) =>
+    (a.reviewOnly ? 1 : 0) - (b.reviewOnly ? 1 : 0) || a.label.localeCompare(b.label, 'vi'));
+  container.innerHTML = orderedGroups.map((group) => `
     <div class="organize-group">
       <div class="organize-group-head">
-        <h3>${esc(group.album_artist)} — ${esc(group.album)}</h3>
+        <h3>${esc(group.label)}</h3>
         <span class="wt-meta">${group.items.length} tệp</span>
       </div>
       ${group.items.map((item) => {

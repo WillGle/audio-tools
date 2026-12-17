@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""CLI sắp xếp kho nhạc theo album artist.
+"""CLI sắp xếp kho nhạc theo album.
 
-Cấu trúc đích: <AlbumArtist>/<Album>/<Track> - <Title>.<ext>
-Album nhiều ca sĩ hợp tác được gom theo ALBUMARTIST (hoặc Various Artists)
-thay vì tách theo từng nghệ sĩ của bài hát.
+Cấu trúc đích: <Album>/<Track> - <Title>.<ext> (không tạo thư mục theo nghệ sĩ).
+Tệp thiếu metadata (tên bài/nghệ sĩ) được giữ nguyên bên ngoài cấu trúc album.
 
 Cách dùng:
   python organize_library.py [--dry-run|--execute|--rollback] [thu_muc_kho]
@@ -47,7 +46,7 @@ def main():
 
     plan = metadata_plan(root, '', filename_format)
     counts = plan['counts']
-    albums = sorted({(item.get('album_artist') or '?', item.get('album') or 'Singles')
+    albums = sorted({item['dest_path'].split('/', 1)[0]
                      for item in plan['items'] if item.get('dest_path')})
     print(f"Kho nhạc: {root}")
     print(f"Cấu trúc:  {plan['layout']}  ({plan['total']} tệp, {len(albums)} album)")
