@@ -45,6 +45,7 @@ The page placement is optimized for checking files and organizing albums:
 
 - A compact scan panel at the top contains mode, optional folder, concurrency, and the primary start button in one row on desktop.
 - Job status appears as a slim strip below the controls with counts, progress, cancel, and export links.
+- During an active job, compact per-file updates are polled every second and merged into the library snapshot, so the progress bar, filter counts, and file table update live without rescanning the filesystem.
 - Result filters are compact chips with counts, not large statistic cards.
 - Search, refresh, and the file table follow directly below so results are visible in the first viewport.
 

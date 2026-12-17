@@ -237,6 +237,68 @@ function setLibrary(lib) {
   state.albumMap = new Map((lib.albums || []).map((album) => [album.id, album]));
 }
 
+function recomputeQualityStats() {
+  const lib = state.library;
+  if (!lib) return;
+  const totals = {};
+  const albumCounts = new Map();
+  for (const album of lib.albums || []) albumCounts.set(album.id, {});
+  for (const track of lib.tracks || []) {
+    const group = trackGroup(track);
+    totals[group] = (totals[group] || 0) + 1;
+    const counts = albumCounts.get(track.album_id);
+    if (counts) counts[group] = (counts[group] || 0) + 1;
+  }
+  const quality = {};
+  for (const key of ['hires', 'fake', 'lossless', 'lossy', 'review', 'corrupt', 'unchecked']) {
+    quality[key] = totals[key] || 0;
+  }
+  lib.stats = { ...(lib.stats || {}), quality };
+  for (const album of lib.albums || []) album.quality_groups = albumCounts.get(album.id) || {};
+}
+
+function updateChipCounts(action, counts) {
+  $$(`#view .chip[data-action="${action}"]`).forEach((chip) => {
+    const count = chip.querySelector('.chip-count');
+    if (count) count.textContent = counts[chip.dataset.filter] ?? 0;
+  });
+}
+
+function refreshLiveQualityUI() {
+  if (!state.library) return;
+  const stats = state.library.stats || { quality: {}, total_tracks: 0 };
+  const counts = { all: stats.total_tracks || 0, ...(stats.quality || {}) };
+  if (state.view === 'quality') {
+    updateChipCounts('quality-filter', counts);
+    renderQualityTable();
+  } else if (state.view === 'library') {
+    updateChipCounts('library-filter', counts);
+    if (state.albumId) render();
+    else if (state.libraryMode === 'albums') renderLibraryGrid();
+  }
+}
+
+function applyQualityUpdates(updates) {
+  if (!state.library || !Array.isArray(updates) || !updates.length) return;
+  let changed = false;
+  for (const update of updates) {
+    const track = state.trackMap.get(update.filepath);
+    const quality = update.quality;
+    if (!track || !quality) continue;
+    // FAST is preliminary: never hide an existing BALANCED/DEEP verdict live.
+    if (quality.code === 'PRELIMINARY' && track.quality && track.quality.code !== 'PRELIMINARY') continue;
+    if (track.quality && track.quality.code === quality.code && track.quality.label === quality.label
+        && track.quality.summary === quality.summary && track.score === update.score && track.analyzed === true) continue;
+    track.quality = quality;
+    track.score = update.score;
+    track.analyzed = true;
+    changed = true;
+  }
+  if (!changed) return;
+  recomputeQualityStats();
+  refreshLiveQualityUI();
+}
+
 async function api(url, options = {}) {
   const opts = { ...options };
   if (opts.body && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
@@ -360,7 +422,7 @@ function pollJob(jobId, onUpdate, onDone) {
   const tick = async () => {
     try {
       const job = await api(`/api/scoring/jobs/${encodeURIComponent(jobId)}`);
-      onUpdate(job);
+      await onUpdate(job);
       if (!isActiveJob(job.status)) {
         delete state.pollTimers[jobId];
         await onDone(job);
@@ -378,11 +440,31 @@ function pollJob(jobId, onUpdate, onDone) {
 }
 
 function startQualityPolling(jobId) {
-  pollJob(jobId, (job) => {
+  let lastSeq = 0;
+  const fetchUpdates = async () => {
+    const updates = [];
+    for (let page = 0; page < 40; page += 1) {
+      const batch = await api(`/api/scoring/jobs/${encodeURIComponent(jobId)}/updates?after_seq=${lastSeq}&limit=500`);
+      if (!Array.isArray(batch) || !batch.length) break;
+      updates.push(...batch);
+      lastSeq = batch[batch.length - 1].seq;
+      if (batch.length < 500) break;
+    }
+    applyQualityUpdates(updates);
+  };
+  pollJob(jobId, async (job) => {
     state.job = job;
     if (state.view === 'quality') renderJobSlot();
+    try {
+      await fetchUpdates();
+    } catch (e) {
+      // Keep progress polling alive; the next tick retries from the same sequence.
+    }
   }, async (job) => {
     state.job = job;
+    try {
+      await fetchUpdates();
+    } catch (e) {}
     await refreshLibrary(true);
     if (job && job.status === 'COMPLETED') toast('Đã quét xong chất lượng.', 'ok');
     else if (job && job.status === 'FAILED') toast(job.message || 'Lượt quét lỗi.', 'danger');

@@ -100,7 +100,7 @@ Use [deploy/audio-tools.service](deploy/audio-tools.service) and [deploy/audio-t
 
 ## Quality checks
 
-The default screen is **Kiểm tra**. The current music root is shown above the scan bar. Choose a mode (`FAST`, `BALANCED`, or `DEEP`), optional folder, and concurrency, then click **Bắt đầu quét**. The folder field accepts a relative path inside the library (for example `Downloads`) or an absolute path inside the library (for example `/srv/music/Downloads`); leave it empty to scan the whole library. Subfolders are included, and existing folders are suggested while typing. Filter chips show counts for each verdict group; the file table sits directly below. Results are cached in SQLite by file content and engine version. When a file is moved by the organizer, its saved result follows the new path.
+The default screen is **Kiểm tra**. The current music root is shown above the scan bar. Choose a mode (`FAST`, `BALANCED`, or `DEEP`), optional folder, and concurrency, then click **Bắt đầu quét**. The folder field accepts a relative path inside the library (for example `Downloads`) or an absolute path inside the library (for example `/srv/music/Downloads`); leave it empty to scan the whole library. Subfolders are included, and existing folders are suggested while typing. Filter chips show counts for each verdict group; the file table sits directly below. While a job runs, the progress bar, verdict counts, and per-file results update live as each file finishes. Results are cached in SQLite by file content and engine version. When a file is moved by the organizer, its saved result follows the new path.
 
 Result groups:
 
