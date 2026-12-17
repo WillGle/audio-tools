@@ -8,6 +8,7 @@ Main features:
 - **Album-centric organizer**: group albums by `ALBUMARTIST` and move them to `AlbumArtist/Album/Track - Title`. A collaboration album is not split into per-artist folders. If `ALBUMARTIST` is missing and tracks have different artists, the album goes under `Various Artists`.
 - **Focused UI**: a compact top bar centers on the two main workspaces (`Kiểm tra`, `Sắp xếp`), with Library and Settings as utilities. Opening an album hides the top bar for a focus view. Opening a track shows a non-modal side panel with metadata, quality evidence, a separate spectrum tab with popup viewer, playback, and tagging.
 - **UI3 design system**: neutral light/dark tokens with one blue action accent; colors, spacing, type sizes, radii, and elevation come from `static/tokens.css`. The OpenBranch green theme is not used.
+- **Metadata editor**: reads tags directly from the file (including a raw-tag viewer), shows a filename-based suggestion when the title tag is missing, and edits title, artist, album artist, album, track/disc numbers, year, genre, and composer for FLAC/MP3/M4A/DSF/WAV. Saving a tag-only change refreshes the library while keeping an existing quality result attached.
 - **Existing features kept**: background scans with progress, cancel, and JSON/JSONL/CSV export; quality tags and ReplayGain tags when `rsgain` is installed; tag backup and rollback; duplicate review and archive; Chromaprint fingerprints; Navidrome/Subsonic connection and rescan requests.
 
 Quality verdicts are based on file evidence. A spectral cutoff or padding pattern is strong evidence, but it cannot prove the recording's master history. The UI uses labels such as "suspected upscale / fake Hi-Res" and shows the measured evidence instead of claiming absolute proof.
@@ -180,6 +181,7 @@ See [docs/ci.md](docs/ci.md) for details and permissions notes.
 ## Main API endpoints
 
 - `GET /api/library`, `GET /api/track?filepath=...`, `POST /api/library/refresh`
+- `GET /api/metadata?filepath=...`, `POST /api/metadata` (read/save editable metadata tags)
 - `GET /api/status`, `GET /api/health`
 - `/api/scoring/*`: `config`, `analyze`, `jobs` (create/status/cancel/resume/results/export JSON/JSONL/CSV)
 - `/api/organize/preview|edit|apply|rollback`

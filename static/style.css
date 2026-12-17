@@ -1616,6 +1616,37 @@ p {
   padding: 0 var(--space-3) var(--space-3);
 }
 
+.raw-tags {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 260px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+}
+
+.raw-tag-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 38%) minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.raw-tag-row:last-child {
+  border-bottom: 0;
+}
+
+.raw-tag-key {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.raw-tag-value {
+  overflow-wrap: anywhere;
+}
+
 /* Spectrogram popup */
 body.modal-open {
   overflow: hidden;

@@ -58,6 +58,12 @@ const state = {
   spectrogramTitle: '',
   spectrogramZoom: false,
   spectrogramReturnFocus: null,
+  metadataEditing: false,
+  metadataLoading: false,
+  metadataSaving: false,
+  metadataData: null,
+  metadataDraft: null,
+  metadataError: null,
   lastFocusEl: null,
 };
 
@@ -1373,6 +1379,12 @@ function openTrack(path) {
   state.drawerLoading = true;
   state.drawerError = null;
   state.drawerTab = 'overview';
+  state.metadataEditing = false;
+  state.metadataLoading = false;
+  state.metadataSaving = false;
+  state.metadataData = null;
+  state.metadataDraft = null;
+  state.metadataError = null;
   const shell = $('#app-shell');
   if (shell) shell.classList.add('drawer-open');
   $('#track-drawer').hidden = false;
@@ -1408,6 +1420,12 @@ function closeDrawer() {
   state.trackDetail = null;
   state.drawerError = null;
   state.drawerLoading = false;
+  state.metadataEditing = false;
+  state.metadataLoading = false;
+  state.metadataSaving = false;
+  state.metadataData = null;
+  state.metadataDraft = null;
+  state.metadataError = null;
   const shell = $('#app-shell');
   if (shell) shell.classList.remove('drawer-open');
   if (restoreFocus && state.lastFocusEl && document.contains(state.lastFocusEl)) {
@@ -1514,6 +1532,163 @@ function renderDrawer() {
   renderDrawerBody();
 }
 
+function renderMetadataEditor(container) {
+  const cancel = '<button type="button" class="wt-button wt-small" data-action="cancel-metadata">Huỷ</button>';
+  if (state.metadataLoading) {
+    container.innerHTML = `
+      <div class="drawer-section">
+        <div class="row-between"><h3>Sửa metadata</h3>${cancel}</div>
+        <div class="empty-state"><span class="wt-spinner" aria-hidden="true"></span><p>Đang đọc metadata từ tệp…</p></div>
+      </div>`;
+    return;
+  }
+  const data = state.metadataData;
+  if (!data) {
+    container.innerHTML = `
+      <div class="drawer-section">
+        <div class="row-between"><h3>Sửa metadata</h3>${cancel}</div>
+        <div class="notice danger"><span>${esc(state.metadataError || 'Không đọc được metadata.')}</span></div>
+        <div class="row">
+          <button type="button" class="wt-button wt-primary" data-action="edit-metadata">Thử lại</button>
+          ${cancel}
+        </div>
+      </div>`;
+    return;
+  }
+  const fields = state.metadataDraft || data.fields || {};
+  const value = (key) => esc(fields[key] ?? '');
+  const disabled = !data.editable || state.metadataSaving;
+  const raw = data.raw_tags || [];
+  const titlePlaceholder = data.filename_title
+    ? `Chưa có tag — gợi ý từ tên tệp: ${data.filename_title}`
+    : 'Chưa có tag';
+  const rawHtml = raw.length
+    ? `<div class="raw-tags">${raw.map((item) => `<div class="raw-tag-row"><span class="raw-tag-key">${esc(item.key)}</span><span class="raw-tag-value">${esc(item.value)}</span></div>`).join('')}</div>`
+    : '<p class="wt-meta">Tệp không có tag nào.</p>';
+  container.innerHTML = `
+    <form id="metadata-form" class="drawer-section stack">
+      <div class="row-between">
+        <div>
+          <h3>Sửa metadata</h3>
+          <p class="wt-meta">Đọc trực tiếp từ tệp. Để trống để xoá tag.</p>
+        </div>
+        ${cancel}
+      </div>
+      <label class="field"><span>Tên bài hát</span>
+        <input id="meta-title" data-meta-field="title" type="text" value="${value('title')}" placeholder="${esc(titlePlaceholder)}" ${disabled ? 'disabled' : ''}>
+      </label>
+      <label class="field"><span>Nghệ sĩ</span>
+        <input id="meta-artist" data-meta-field="artist" type="text" value="${value('artist')}" placeholder="Chưa có tag" ${disabled ? 'disabled' : ''}>
+      </label>
+      <label class="field"><span>Album artist</span>
+        <input id="meta-albumartist" data-meta-field="albumartist" type="text" value="${value('albumartist')}" placeholder="Chưa có tag" ${disabled ? 'disabled' : ''}>
+      </label>
+      <label class="field"><span>Album</span>
+        <input id="meta-album" data-meta-field="album" type="text" value="${value('album')}" placeholder="Chưa có tag (xếp vào Singles)" ${disabled ? 'disabled' : ''}>
+      </label>
+      <div class="field-row">
+        <label class="field"><span>Bài / Tổng</span>
+          <input id="meta-track" data-meta-field="track" type="text" value="${value('track')}" placeholder="VD: 3/12" ${disabled ? 'disabled' : ''}>
+        </label>
+        <label class="field"><span>Đĩa / Tổng</span>
+          <input id="meta-disc" data-meta-field="disc" type="text" value="${value('disc')}" placeholder="VD: 1/2" ${disabled ? 'disabled' : ''}>
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field"><span>Năm</span>
+          <input id="meta-year" data-meta-field="year" type="text" inputmode="numeric" maxlength="4" value="${value('year')}" placeholder="YYYY" ${disabled ? 'disabled' : ''}>
+        </label>
+        <label class="field"><span>Thể loại</span>
+          <input id="meta-genre" data-meta-field="genre" type="text" value="${value('genre')}" placeholder="VD: Pop" ${disabled ? 'disabled' : ''}>
+        </label>
+      </div>
+      <label class="field"><span>Nhạc sĩ</span>
+        <input id="meta-composer" data-meta-field="composer" type="text" value="${value('composer')}" placeholder="Chưa có tag" ${disabled ? 'disabled' : ''}>
+      </label>
+      ${data.error ? `<div class="notice warn"><span>${esc(data.error)}</span></div>` : ''}
+      ${!data.editable ? '<div class="notice warn"><span>Định dạng này chưa hỗ trợ ghi metadata; chỉ xem được tag hiện có.</span></div>' : ''}
+      ${state.metadataError ? `<div class="notice danger"><span>${esc(state.metadataError)}</span></div>` : ''}
+      <div class="row">
+        <button type="submit" class="wt-button wt-primary" ${disabled ? 'disabled' : ''}>
+          ${state.metadataSaving ? '<span class="wt-spinner" aria-hidden="true"></span>Đang lưu…' : 'Lưu metadata'}
+        </button>
+        ${cancel}
+      </div>
+      <details class="drawer-details">
+        <summary>Tag gốc trong tệp (${raw.length})</summary>
+        <div class="drawer-details-body">${rawHtml}</div>
+      </details>
+    </form>`;
+}
+
+async function openMetadataEditor() {
+  if (!state.trackPath) return;
+  const path = state.trackPath;
+  state.metadataEditing = true;
+  state.metadataLoading = true;
+  state.metadataError = null;
+  state.metadataData = null;
+  state.metadataDraft = null;
+  if (state.drawerTab !== 'overview') state.drawerTab = 'overview';
+  renderDrawerBody();
+  try {
+    const data = await api(`/api/metadata?filepath=${encodeURIComponent(path)}`);
+    if (state.trackPath !== path || !state.metadataEditing) return;
+    state.metadataData = data;
+    state.metadataDraft = { ...(data.fields || {}) };
+  } catch (e) {
+    if (state.trackPath !== path) return;
+    state.metadataError = e.message;
+  } finally {
+    if (state.trackPath === path) {
+      state.metadataLoading = false;
+      renderDrawerBody();
+    }
+  }
+}
+
+async function saveMetadataEditor() {
+  const path = state.trackPath;
+  if (!path || !state.metadataDraft || state.metadataSaving) return;
+  const form = $('#metadata-form');
+  if (form) {
+    $$('[data-meta-field]', form).forEach((input) => {
+      state.metadataDraft[input.dataset.metaField] = input.value;
+    });
+  }
+  state.metadataSaving = true;
+  state.metadataError = null;
+  renderDrawerBody();
+  try {
+    const res = await api('/api/metadata', {
+      method: 'POST',
+      body: { filepath: path, fields: { ...state.metadataDraft } },
+    });
+    if (state.trackPath !== path) return;
+    toast(`${res.message || 'Đã lưu metadata.'}${navidromeScanNote(res.navidrome_scan)}`, 'ok', 8000);
+    state.metadataEditing = false;
+    state.metadataDraft = null;
+    state.metadataData = res.metadata || null;
+    await refreshLibrary(true);
+    if (state.view === 'quality') renderQualityView();
+    else if (state.view === 'library') render();
+    await loadTrackDetail(path);
+  } catch (e) {
+    if (state.trackPath === path) {
+      state.metadataError = e.message;
+      state.metadataSaving = false;
+      renderDrawerBody();
+    } else {
+      toast(e.message, 'danger');
+    }
+  } finally {
+    if (state.trackPath === path && state.metadataSaving) {
+      state.metadataSaving = false;
+      renderDrawerBody();
+    }
+  }
+}
+
 function renderDrawerBody() {
   const container = $('#drawer-tab-content');
   if (!container || !state.trackDetail) return;
@@ -1541,6 +1716,10 @@ function renderDrawerBody() {
     return;
   }
   if (state.drawerTab === 'overview') {
+    if (state.metadataEditing) {
+      renderMetadataEditor(container);
+      return;
+    }
     container.innerHTML = `
       <div class="drawer-section">
         ${quality ? `<div class="stack-sm">
@@ -1549,7 +1728,10 @@ function renderDrawerBody() {
         </div>` : '<p class="wt-description">Chưa có kết quả kiểm tra. Bấm “Phân tích chất lượng” để đo tệp này.</p>'}
       </div>
       <div class="drawer-section">
-        <h3>Thông tin tệp</h3>
+        <div class="row-between">
+          <h3>Thông tin tệp</h3>
+          <button type="button" class="wt-button wt-small" data-action="edit-metadata">Sửa metadata</button>
+        </div>
         <dl class="detail-grid">
           <div><dt>Đường dẫn</dt><dd class="mono">${esc(track.path)}</dd></div>
           <div><dt>Tên tệp</dt><dd class="mono">${esc(track.filename)}</dd></div>
@@ -1758,6 +1940,25 @@ async function runAction(action, el, event) {
       return;
     case 'drawer-tab':
       state.drawerTab = el.dataset.tab;
+      if (state.metadataEditing) {
+        state.metadataEditing = false;
+        state.metadataLoading = false;
+        state.metadataData = null;
+        state.metadataDraft = null;
+        state.metadataError = null;
+      }
+      renderDrawerBody();
+      return;
+    case 'edit-metadata':
+      await openMetadataEditor();
+      return;
+    case 'cancel-metadata':
+      state.metadataEditing = false;
+      state.metadataLoading = false;
+      state.metadataSaving = false;
+      state.metadataData = null;
+      state.metadataDraft = null;
+      state.metadataError = null;
       renderDrawerBody();
       return;
     case 'analyze-track': {
@@ -2096,6 +2297,8 @@ function bindEvents() {
       ensureSettingsDraft().username = value;
     } else if (id === 'settings-password') {
       state.settingsPassword = value;
+    } else if (state.metadataDraft && event.target.dataset.metaField) {
+      state.metadataDraft[event.target.dataset.metaField] = value;
     }
   });
 
@@ -2106,6 +2309,11 @@ function bindEvents() {
   });
 
   document.addEventListener('submit', async (event) => {
+    if (event.target.id === 'metadata-form') {
+      event.preventDefault();
+      await saveMetadataEditor();
+      return;
+    }
     if (event.target.id !== 'organize-form') return;
     event.preventDefault();
     if (state.organizeBusy) return;

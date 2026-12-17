@@ -74,7 +74,7 @@ The track panel is a non-modal right-side panel opened from quality table rows, 
 - secondary actions: write quality tag, measure and write ReplayGain
 - separate quiet destructive section: restore original tag
 - tabs:
-  - **Tổng quan**: compact verdict summary and file metadata
+  - **Tổng quan**: compact verdict summary and file metadata, plus **Sửa metadata** to load embedded tags directly from the file and edit title, artist, album artist, album, track/disc numbers, year, genre, and composer. Missing title shows a filename-based placeholder suggestion; a collapsible **Tag gốc trong tệp** viewer lists raw tags; unsupported/corrupt formats fall back to read-only raw metadata.
   - **Chất lượng**: verdict evidence, score, coverage, confidences, measured parameters, warnings, rule-by-rule status, and a collapsed technical block (LUFS, true peak, LRA, DR, crest factor, bit usage)
   - **Phổ tần**: spectrogram thumbnail and an **Mở popup** button; clicking the image or button opens a centered popup dialog with zoom toggle, Escape-to-close, backdrop-to-close, focus return, and body scroll lock
 
