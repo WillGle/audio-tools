@@ -1771,7 +1771,7 @@ function conflictQualityTech(quality) {
   if (!quality) return '';
   const parts = [];
   if (quality.codec) parts.push(String(quality.codec).toUpperCase());
-  if (quality.sample_rate) parts.push(`${Math.round(Number(quality.sample_rate) / 1000)} kHz`);
+  if (quality.sample_rate) parts.push(`${Number((Number(quality.sample_rate) / 1000).toFixed(1))} kHz`);
   if (quality.bit_depth) parts.push(`${quality.bit_depth}-bit`);
   return parts.length ? ` · ${parts.join(' / ')}` : '';
 }
