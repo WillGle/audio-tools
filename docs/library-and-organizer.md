@@ -12,13 +12,16 @@ For each audio file it reads:
 
 Album artist resolution (`_resolve_album_artists` in `core/organizer.py`, shared by library and organizer):
 
-1. If tracks have one explicit `ALBUMARTIST` value, every track in that album uses it. A track missing `ALBUMARTIST` joins the same album.
-2. If an album title is reused by tracks with multiple different explicit `ALBUMARTIST` values, each release stays separate and uses its own album artist.
+1. If tracks have one explicit `ALBUMARTIST` value (after Unicode/diacritic/whitespace normalization), every track in that album uses it. A track missing `ALBUMARTIST` joins the same album. Spelling variants choose the majority display form.
+2. If tracks have multiple different explicit `ALBUMARTIST` values:
+   - Credit-list variants sharing a primary artist (`A` vs `A, B`) collapse to that shared primary artist.
+   - Disjoint credit lists collapse to `Various Artists` when release metadata is compatible: non-empty year/track-total sets do not conflict and track positions do not overlap. A dominant credit can be used if it covers a majority of tracks.
+   - Conflicting track totals/years or overlapping track numbers are treated as different releases (or duplicate copies) sharing a title and stay separate.
 3. If no track has `ALBUMARTIST`:
-   - all tracks share one artist -> use that artist
+   - all tracks share one normalized artist -> use the majority spelling of that artist
    - tracks have different artists -> use `Various Artists`
    - no artist info -> leave empty until fallback (`Unknown Artist`)
-4. Album grouping keys on the normalized album title only. Missing or inconsistent year tags do not split one album.
+4. Album grouping keys on the normalized album title; missing or inconsistent year tags do not split one album, while the release-compatibility checks above prevent unrelated same-title releases from merging.
 
 Tracks with no album tag are grouped under `Singles` for their artist.
 

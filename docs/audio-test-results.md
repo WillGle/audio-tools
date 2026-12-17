@@ -11,7 +11,7 @@ uv sync --extra dev
 uv run pytest -q
 ```
 
-Current result: **59 passed**.
+Current result: **63 passed**.
 
 Environment used for the latest run: Linux x86_64 (NixOS development host), Python 3.13, FFmpeg/ffprobe 8.1.3, FLAC 1.5.0. Chromaprint `fpcalc` 1.6.0 and `rsgain` were installed in the user Nix profile; pytest recognition tests mock `fpcalc` and AcoustID HTTP responses instead of depending on host tools, and tests requiring optional tools not on `PATH` gracefully skip or report missing tools. Real `fpcalc` flows were verified separately with local Playwright and in the Docker image (see below).
 
@@ -41,7 +41,7 @@ Coverage includes:
   - desktop launcher config, port selection, bundled-tool PATH, health identification, PyInstaller resource root
 - library and organizer:
   - collaboration album without `ALBUMARTIST` groups under `Various Artists`
-  - explicit `ALBUMARTIST` keeps one album folder while preserving track artists
+  - explicit collaboration credit variants with a shared primary stay in one album folder; disjoint compatible credits group under `Various Artists`; conflicting totals/overlapping tracks stay separate; accent/NBSP variants collapse to the majority spelling
   - single shared artist fallback
   - filename edit keeps album folder and stays conflict-checked
   - library scan groups collaboration albums and orders tracks
@@ -114,7 +114,7 @@ python scripts/check_ui.py
 - PowerShell 5.1 scripts, the PyInstaller spec, and the Inno Setup script are built and smoke-tested on `windows-latest` by `.github/workflows/build.yml` (self-test, headless server health, static page, synthetic WAV analysis, silent install, in-place upgrade, silent uninstall keeping data). They are not compiled on the Linux development host.
 - Both workflow YAML files and `docker-compose.yml` parse as valid YAML.
 - Real `fpcalc` recognition test inside the Docker image: indexed a tagged FLAC and matched an untagged copy of the same audio at 100%, returning title/artist/album/year fields. The latest local Playwright smoke used the host-installed `fpcalc`; rebuild the Docker image to pick up the latest default-on toggles and organize-view recognition UI.
-- Python test suite: 59 passed, including desktop launcher tests, metadata editor tests, recognition config/default tests, and recognition tests.
+- Python test suite: 63 passed, including desktop launcher tests, metadata editor tests, collaboration album grouping tests, recognition config/default tests, and recognition tests.
 - The GitHub workflows run Python tests for 3.11 and 3.13, frontend checks, Docker build with health smoke check, multi-arch image publish to GHCR on main/tags, and Windows installer build/release attachment.
 
 ## Known limits

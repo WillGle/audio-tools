@@ -178,7 +178,9 @@ Destination layout:
 
 Rules:
 
-- `ALBUMARTIST` wins.
+- `ALBUMARTIST` wins. Unicode/diacritic/whitespace variants of the same album artist collapse to the majority spelling (for example `Ngot` → `Ngọt`).
+- If tracks of one album carry inconsistent collaboration credit lists, they stay together: a shared primary artist is used (for example `Christopher Wong` when one track lists only the primary and another lists a longer credit), otherwise `Various Artists` when release metadata is compatible.
+- Genuinely different releases that reuse an album title stay separate when track totals/years conflict or track numbers overlap (for example two different albums named `22` or duplicate-format copies with overlapping tracks).
 - If `ALBUMARTIST` is missing and every track has the same artist, use that artist.
 - If `ALBUMARTIST` is missing and artists differ, use `Various Artists`.
 - Missing album goes to `Singles`.
