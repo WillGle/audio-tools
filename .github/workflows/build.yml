@@ -67,7 +67,174 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            AUDIO_TOOLS_VERSION=${{ steps.meta.outputs.version }}
+            VCS_REF=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true
           sbom: true
+
+  windows:
+    name: Build Windows installer
+    needs: ci
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        shell: powershell
+        run: |
+          $ref = "${{ github.ref }}"
+          $version = ""
+          if ($ref -like 'refs/tags/v*') {
+            $version = $ref.Substring(11)
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            $text = Get-Content -Raw -Encoding UTF8 app.py
+            if ($text -match "APP_VERSION\s*=\s*'([^']+)'") { $version = $Matches[1] }
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version: $version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: 'x64'
+
+      - name: Cache downloaded Windows tools
+        uses: actions/cache@v4
+        with:
+          path: packaging/windows/.cache
+          key: ${{ runner.os }}-audio-tools-windows-tools-v1
+
+      - name: Install build dependencies
+        shell: powershell
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+          choco install innosetup --no-progress -y
+
+      - name: Build portable app and installer
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File packaging/windows/build-installer.ps1 -Version "${{ steps.version.outputs.version }}"
+
+      - name: Smoke test built executable
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "build\windows\dist\AudioTools\AudioTools.exe"
+          $testRoot = Join-Path $env:RUNNER_TEMP "at-smoke"
+          $music = Join-Path $testRoot "music"
+          $cache = Join-Path $testRoot "cache"
+          New-Item -ItemType Directory -Force -Path $music, $cache | Out-Null
+          $env:HIRES_VAULT_DIR = $music
+          $env:AUDIO_TOOLS_CACHE_DIR = $cache
+          $env:PORT = "5099"
+          $self = Start-Process -FilePath $exe -ArgumentList "--self-test" -Wait -PassThru
+          if ($self.ExitCode -ne 0) {
+            $log = Join-Path $cache "logs\audio-tools.log"
+            if (Test-Path $log) { Get-Content $log }
+            throw "self-test failed with exit code $($self.ExitCode)"
+          }
+          $proc = Start-Process -FilePath $exe -ArgumentList "--headless", "--no-browser" -PassThru
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 45; $i++) {
+              if ($proc.HasExited) { break }
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:5099/api/health" -TimeoutSec 2
+                if ($health.status -eq "ok" -and $health.app -eq "audio-tools") { $ok = $true; break }
+              } catch { }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ok) {
+              $log = Join-Path $cache "logs\audio-tools.log"
+              if (Test-Path $log) { Get-Content $log }
+              throw "headless server did not become healthy"
+            }
+            $page = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:5099/" -TimeoutSec 10
+            if ($page.StatusCode -ne 200) { throw "static page failed: $($page.StatusCode)" }
+            $wav = Join-Path $music "smoke.wav"
+            python -c "import math, struct, sys, wave; p=sys.argv[1]; w=wave.open(p,'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b''.join(struct.pack('<h', int(12000*math.sin(2*math.pi*440*i/44100))) for i in range(22050))); w.close()" $wav
+            $body = @{ filepath = "smoke.wav"; mode = "BALANCED" } | ConvertTo-Json
+            $analysis = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:5099/api/scoring/analyze" -ContentType "application/json" -Body $body -TimeoutSec 90
+            if (-not $analysis.quality -or -not $analysis.quality.code) { throw "audio analysis smoke test failed" }
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          }
+
+      - name: Smoke test installer install, upgrade and uninstall
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "${{ steps.version.outputs.version }}"
+          $installer = "build\windows\installer\AudioTools-Setup-$version.exe"
+          $installDir = Join-Path $env:LOCALAPPDATA "Programs\AudioTools-Smoke"
+          $musicDir = Join-Path $env:RUNNER_TEMP "at-installer-music"
+          New-Item -ItemType Directory -Force -Path $musicDir | Out-Null
+          Set-Content -Path (Join-Path $musicDir "keep.txt") -Value "music"
+          $configDir = Join-Path $env:APPDATA "AudioTools"
+          New-Item -ItemType Directory -Force -Path $configDir | Out-Null
+          $configPath = Join-Path $configDir "config.ini"
+          $configSeed = "[app]`r`nmusic_dir=$musicDir`r`n[server]`r`nport=5050`r`nopen_browser=1`r`n"
+          [System.IO.File]::WriteAllText($configPath, $configSeed, (New-Object System.Text.UTF8Encoding($false)))
+          $installArgs = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=`"$installDir`""
+          $p = Start-Process -FilePath $installer -ArgumentList $installArgs -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer failed: $($p.ExitCode)" }
+          $installedExe = Join-Path $installDir "AudioTools.exe"
+          if (-not (Test-Path $installedExe)) { throw "installed executable missing" }
+          $configText = Get-Content -Raw -Encoding UTF8 (Join-Path $configDir "config.ini")
+          if ($configText -notmatch [regex]::Escape($musicDir)) { throw "installer did not preserve the selected music folder" }
+          $p = Start-Process -FilePath $installer -ArgumentList $installArgs -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "upgrade failed: $($p.ExitCode)" }
+          $cacheDir = Join-Path $env:LOCALAPPDATA "AudioTools\cache"
+          New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+          Set-Content -Path (Join-Path $cacheDir "marker.txt") -Value "keep"
+          $uninstaller = Join-Path $installDir "unins000.exe"
+          if (-not (Test-Path $uninstaller)) { throw "uninstaller missing" }
+          $p = Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall failed: $($p.ExitCode)" }
+          for ($i = 0; $i -lt 30; $i++) {
+            if (-not (Test-Path $installedExe)) { break }
+            Start-Sleep -Milliseconds 500
+          }
+          if (Test-Path $installedExe) { throw "uninstall left application files" }
+          if (-not (Test-Path (Join-Path $musicDir "keep.txt"))) { throw "uninstall removed the music folder" }
+          if (-not (Test-Path (Join-Path $cacheDir "marker.txt"))) { throw "uninstall removed cache without asking" }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AudioTools-Setup-${{ steps.version.outputs.version }}
+          path: |
+            build/windows/installer/AudioTools-Setup-${{ steps.version.outputs.version }}.exe
+            build/windows/installer/AudioTools-Setup-${{ steps.version.outputs.version }}.exe.sha256
+          if-no-files-found: error
+
+      - name: Attach installer to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = "${{ github.ref_name }}"
+          $version = "${{ steps.version.outputs.version }}"
+          $installer = "build\windows\installer\AudioTools-Setup-$version.exe"
+          gh release view $tag --json tagName 2>$null | Out-Null
+          $exists = ($LASTEXITCODE -eq 0)
+          if (-not $exists) {
+            gh release create $tag --title "Audio Tools $version" --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }
+          gh release upload $tag $installer "$installer.sha256" --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }

@@ -41,7 +41,7 @@ jobs:
         run: uv sync --frozen --extra dev
 
       - name: Compile Python sources
-        run: uv run python -m compileall -q app.py core organize_library.py check_hires.py
+        run: uv run python -m compileall -q app.py core run_desktop.py organize_library.py check_hires.py
 
       - name: Run pytest
         run: uv run pytest -q
