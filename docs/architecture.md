@@ -45,7 +45,7 @@ Shared music directory (HIRES_VAULT_DIR) and cache directory (AUDIO_TOOLS_CACHE_
 
 | Path | Responsibility |
 | --- | --- |
-| `static/index.html` | Minimal app shell: sidebar navigation, main view container, track drawer, toast stack. |
+| `static/index.html` | Minimal app shell: top bar navigation, main view container, track drawer, toast stack. |
 | `static/tokens.css` | UI3 foundation layer: semantic light/dark color tokens, spacing, type scale, radii, layout tokens, elevation. |
 | `static/style.css` | Product components. Uses only tokens from `tokens.css`; no hard-coded colors. |
 | `static/app.js` | Vanilla JavaScript state, rendering, event delegation, job polling, drawer, organizer preview/edit, settings. |
@@ -53,12 +53,12 @@ Shared music directory (HIRES_VAULT_DIR) and cache directory (AUDIO_TOOLS_CACHE_
 
 ## Frontend state and navigation
 
-The frontend keeps a small in-memory state object. Top-level views are:
+The frontend keeps a small in-memory state object. The top bar has two primary workspaces (`Kiểm tra`, `Sắp xếp`) plus Library and Settings utilities:
 
-- `quality` (default): scan controls, job status, summary cards, filtered track table.
-- `library`: album grid or duplicate panel. Selecting an album switches to a focus view and hides the sidebar.
-- `organize`: preview form, grouped plan, edit filename, apply, rollback.
-- `settings`: vault info, Navidrome form, smart playlists, tag rollback, theme toggle.
+- `quality` (default): compact scan bar, slim job strip, filter chips, filtered track table.
+- `organize`: preview form and plan summary in a side panel, grouped plan and apply in the main area, inline filename edit, rollback.
+- `library` (secondary utility): album grid or duplicate panel. Selecting an album switches to a focus view and hides the top bar.
+- `settings` (secondary utility): vault info, Navidrome form, smart playlists, tag rollback, theme toggle.
 
 The track drawer is an overlay dialog with three tabs: overview, quality, and advanced. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, `/api/tag/*`, and `/api/audiophile/audit` on demand.
 

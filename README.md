@@ -6,8 +6,8 @@ Main features:
 
 - **Practical quality checks**: detect suspected upscaled Hi-Res files, bit-depth padding, lossy containers, corrupt files, and files that need review. Results include spectral evidence, an estimated source sample rate, a score, coverage, and a spectrogram.
 - **Album-centric organizer**: group albums by `ALBUMARTIST` and move them to `AlbumArtist/Album/Track - Title`. A collaboration album is not split into per-artist folders. If `ALBUMARTIST` is missing and tracks have different artists, the album goes under `Various Artists`.
-- **Focused UI**: four navigation items (`Kiểm tra`, `Thư viện`, `Sắp xếp`, `Cài đặt`). Opening an album hides navigation for a focus view. Opening a track shows a detail drawer with metadata, quality evidence, spectrogram, playback, tagging, and advanced diagnostics.
-- **UI3 design system**: all colors, spacing, type sizes, radii, and elevation come from `static/tokens.css`. Light and dark themes are supported.
+- **Focused UI**: a compact top bar centers on the two main workspaces (`Kiểm tra`, `Sắp xếp`), with Library and Settings as utilities. Opening an album hides the top bar for a focus view. Opening a track shows a detail drawer with metadata, quality evidence, spectrogram, playback, tagging, and advanced diagnostics.
+- **UI3 design system**: neutral light/dark tokens with one blue action accent; colors, spacing, type sizes, radii, and elevation come from `static/tokens.css`. The OpenBranch green theme is not used.
 - **Existing features kept**: background scans with progress, cancel, and JSON/JSONL/CSV export; quality tags and ReplayGain tags when `rsgain` is installed; tag backup and rollback; duplicate review and archive; Chromaprint fingerprints; Navidrome/Subsonic connection and rescan requests.
 
 Quality verdicts are based on file evidence. A spectral cutoff or padding pattern is strong evidence, but it cannot prove the recording's master history. The UI uses labels such as "suspected upscale / fake Hi-Res" and shows the measured evidence instead of claiming absolute proof.
@@ -98,7 +98,7 @@ Use [deploy/audio-tools.service](deploy/audio-tools.service) and [deploy/audio-t
 
 ## Quality checks
 
-Open **Kiểm tra**, choose a mode (`FAST`, `BALANCED`, or `DEEP`), optional folder, and concurrency, then click **Bắt đầu quét**. Results are cached in SQLite by file content and engine version. When a file is moved by the organizer, its saved result follows the new path.
+The default screen is **Kiểm tra**. Choose a mode (`FAST`, `BALANCED`, or `DEEP`), optional folder, and concurrency in the compact scan bar, then click **Bắt đầu quét**. Filter chips show counts for each verdict group; the file table sits directly below. Results are cached in SQLite by file content and engine version. When a file is moved by the organizer, its saved result follows the new path.
 
 Result groups:
 
@@ -111,7 +111,7 @@ See [docs/audio-scoring-methodology.md](docs/audio-scoring-methodology.md) for t
 
 ## Album organizer
 
-Open **Sắp xếp**, enter a folder (or leave empty for the whole library), choose a filename pattern (`{track} - {title}` by default), and click **Đọc metadata & xem trước**.
+Open **Sắp xếp**. The left side panel holds the folder field, filename pattern (`{track} - {title}` by default), preview button, and plan summary. Click **Đọc metadata & xem trước** to build the plan in the right panel.
 
 Destination layout:
 

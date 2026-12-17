@@ -4,95 +4,102 @@ The frontend is plain HTML, CSS, and JavaScript served by FastAPI. It has no bui
 
 ## Design system
 
-`static/tokens.css` is the foundation layer. It defines raw values only there:
+The UI follows Figma UI3 design-language constraints using local tokens. It does not use the OpenBranch paper/green theme.
 
-- semantic color roles: `--background`, `--foreground`, `--paper`, `--sidebar`, `--soft`, `--muted`, `--line`, `--interactive-border`, `--focus-ring`, `--overlay`, action colors, status tints
-- light and dark values for every semantic color role via `:root[data-theme="dark"]`
+`static/tokens.css` is the foundation layer. Raw color values exist only there:
+
+- neutral light/dark surfaces: background, paper, muted surface, foreground, muted text, lines
+- one blue action accent for primary actions and focus; status colors are reserved for state
+- semantic status tints for success, warning, danger, info, and neutral states
 - type scale: `--text-xs` 12, `--text-sm` 14, `--text-base` 16, `--text-md` 18, `--text-lg` 20, `--text-2xl` 24, `--text-xl` 29, `--text-3xl` 32, `--text-4xl` 40
-- line heights: tight 1.3, normal 1.5, relaxed 1.75
+- line heights: 1.3 tight, 1.5 normal, 1.75 relaxed
 - spacing scale: 1, 2, 3, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 60, 96 px tokens
-- radius scale: 4, 8, 9, 12, 16 px
+- radius scale: 4, 6, 8, 12, 16 px
 - control heights: compact 28 px, normal 40 px, touch 44 px
 - icon sizes 16 and 24 px, stroke 1.75
-- elevation: light shadow and dark-mode shadow tokens
-- layout tokens: sidebar width, content max width, drawer width, table min width, cover sizes, toast width
+- layout tokens: top bar height, content width, side panel width, drawer width, table min width, settings column width, search width, toast width
+- elevation: light and dark shadow tokens
 
-`static/style.css` consumes only these tokens. It contains no hex, rgb, or hsl color values outside `tokens.css`. `scripts/check_ui.py` enforces this in CI.
+`static/style.css` uses only these tokens. `scripts/check_ui.py` rejects hard-coded colors in `style.css` and missing token definitions in CI.
 
 ## Theme
 
-- Initial theme is read from `localStorage` key `audio-tools-theme`; otherwise the system color scheme decides.
-- A toggle button appears in the sidebar and in Settings.
-- Setting `data-theme="dark"` on `<html>` switches all semantic tokens.
-- The sidebar button label changes between `Giao diện tối` and `Giao diện sáng`.
+- Light and dark modes are driven by `data-theme="dark"` on `<html>`.
+- Initial theme comes from `localStorage` key `audio-tools-theme`; otherwise the system color scheme decides.
+- The top-bar theme icon toggles the theme. A text toggle also exists in Settings. The icon has a dynamic accessible label.
 
-## Navigation
+## Navigation and page placement
 
-Only four top-level views exist:
+A single compact top bar replaces the previous sidebar:
 
-1. **Kiểm tra** (default): quality scan controls, job card, eight summary cards, filterable track table.
-2. **Thư viện**: album grid or duplicate panel, search, quality filter chips, library refresh.
-3. **Sắp xếp**: organizer form, preview summary, grouped plan by album artist and album, per-track filename edit, apply, rollback.
-4. **Cài đặt**: vault info, Navidrome/Subsonic settings, smart playlists, tag rollback, theme toggle.
+- Left: Audio Tools brand.
+- Primary navigation has two main workspaces: **Kiểm tra** (default) and **Sắp xếp**.
+- Right utilities: **Thư viện** link, Settings icon, theme icon, and Navidrome connection status pill.
+- **Thư viện** opens the album library and duplicate panel. It is a secondary workspace, not a third primary tab.
+- **Cài đặt** is an icon button opening vault info, Navidrome settings, smart playlists, and tag rollback.
+- On small screens the top bar wraps into two rows: brand and utility icons on row 1, and a two-column segmented primary nav on row 2. Theme and status text collapse to icon/dot forms with accessible labels.
 
-Duplicates are a mode inside the Library view, not a separate navigation item. Tagging and diagnostics are inside the track drawer.
+The page placement is optimized for checking files and organizing albums:
 
-Navidrome connection status appears in the sidebar footer and opens Settings when clicked. The vault path is shown below it on desktop.
+### Kiểm tra
 
-## Focus view
+- A compact scan panel at the top contains mode, optional folder, concurrency, and the primary start button in one row on desktop.
+- Job status appears as a slim strip below the controls with counts, progress, cancel, and export links.
+- Result filters are compact chips with counts, not large statistic cards.
+- Search, refresh, and the file table follow directly below so results are visible in the first viewport.
 
-Opening an album from the Library:
+### Sắp xếp
 
-- adds `focus-mode` to the app shell
-- hides the sidebar on desktop and mobile
-- shows a back button, album hero (cover, title, album artist, year, track count, duration, size, format and quality badges), an album scan action, and the track table
-- stores the album ID in `history.state` and `#album=<id>` so browser Back returns to the library
-- preserves the previous library scroll position where practical
+- A two-column layout on desktop: a sticky left side panel with the preview form and plan summary, and a wide right plan area.
+- The plan header holds the single primary **Áp dụng** action.
+- Plan rows are grouped by album artist and album.
+- On mobile the side panel and plan stack in one column.
 
-The track drawer opens from any track row in the library, album view, or quality table.
+### Thư viện and album focus
+
+- Library shows search, quality filter chips, and an album grid. A segmented switch toggles Album/Bài trùng views.
+- Opening an album enters focus mode: the top bar is hidden, navigation is out of the way, and a back button returns to the library.
+- Browser history stores the album ID and `#album=<id>` so Back returns to the library view.
 
 ## Track drawer
 
-The drawer is a right-side dialog:
+The track drawer is a right-side dialog opened from quality table rows, album track rows, or library views:
 
 - header with title, artist, album artist, album, and close button
-- audio player using `/api/stream`
+- audio preview using `/api/stream`
 - quality badge, format badge, score badge
 - primary action: analyze or re-analyze
 - secondary actions: write quality tag, measure and write ReplayGain
 - separate quiet destructive section: restore original tag
 - tabs:
   - **Tổng quan**: verdict summary, evidence list, file metadata
-  - **Chất lượng**: score, coverage, confidence, measured band, estimated source rate, rule-by-rule status, warnings, spectrogram image
+  - **Chất lượng**: score, coverage, conclusion confidence and score confidence, measured band, estimated source rate, rule-by-rule status, warnings, spectrogram
   - **Nâng cao**: loudness, true peak, LRA, DR estimate, bit usage, and on-demand advanced audit (ReplayGain, gapless, fingerprint, DSD)
 
-The drawer supports Escape to close, returns focus to the opening control, traps Tab within visible focusable controls while open, and closes when clicking the backdrop.
+Escape closes the drawer, focus returns to the opening control, Tab stays within visible drawer controls while open, and clicking the backdrop closes it.
 
 ## States and feedback
 
-- Empty, loading, error, and success states include a short explanation and a next action where possible.
-- Toasts appear in the bottom-right corner, have a close button, and auto-dismiss.
-- Destructive actions (restore tags, restore organizer moves, archive duplicates, disconnect Navidrome) ask for confirmation and are visually separated or styled quietly.
-- Scan jobs show status badge, progress bar, counts, errors, cancel button, and export links after completion.
-- Job progress updates poll every second only while a job is active.
+- Empty, loading, error, and success states explain what happened and offer a next action where possible.
+- Toasts appear in the bottom-right with a close button and auto-dismiss.
+- Destructive actions ask for confirmation and are separated or styled quietly.
+- Active jobs poll once per second; completed jobs stop polling and show export links.
+- Sorting and filtering keep input focus by updating only the table or list container where practical.
 
 ## Accessibility
 
-- Visible focus outline using `--focus-ring` on all interactive controls; focus outlines are not removed.
-- Icon-only buttons include `aria-label`.
-- Status uses text plus color, never color alone.
-- Nav buttons expose `aria-current="page"` for the active view.
-- Filter chips and stat cards use `aria-pressed`.
-- Tabs use `role="tablist"`, `role="tab"`, `aria-selected`.
-- Drawer uses `role="dialog"`, `aria-modal="true"`, `aria-labelledby`.
-- Track rows are keyboard reachable with Enter/Space.
+- Visible focus outlines use `--focus-ring` and are not removed.
+- Icon-only buttons have `aria-label` and `title`.
+- Status uses text and shape plus color, never color alone.
+- Active navigation sets `aria-current="page"`.
+- Filter chips use `aria-pressed`; tabs use `role="tablist"`, `role="tab"`, and `aria-selected`.
+- The drawer uses `role="dialog"`, `aria-modal="true"`, and `aria-labelledby`.
+- Track rows are reachable by keyboard with Enter/Space.
 - `prefers-reduced-motion` disables spinner and progress transitions.
-- Body text is not hidden or clipped for long Vietnamese labels.
 
 ## Responsive layout
 
-- Desktop: fixed sticky sidebar (`--layout-sidebar`) and content max width (`--layout-content`).
-- At <= 900 px: sidebar becomes a top header with brand, status pill, and a horizontal nav row; album hero and detail grids stack; drawer becomes full width.
-- At <= 360 px: nav becomes a four-column grid with icon above label to keep all destinations visible.
-- Tables keep a minimum width (`--layout-table-min`) and scroll inside `.table-wrap`; the page itself does not scroll horizontally.
-- Verified at 320, 390, 768, 1050, and 1440 px widths.
+- Desktop content max width is 1280 px with a sticky 56 px top bar.
+- At <= 900 px the top bar wraps, the organizer switches to one column, album hero and detail grids stack, and the drawer becomes full width.
+- Tables keep a minimum width and scroll inside `.table-wrap`; the page itself does not overflow horizontally.
+- Verified at 320, 390, 768, 1050, and 1440 px widths in light and dark themes.
