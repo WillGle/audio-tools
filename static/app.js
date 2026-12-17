@@ -93,6 +93,8 @@ const state = {
   metadataRecognitionError: null,
   metadataRecognitionMeta: null,
   metadataAutoTried: false,
+  metadataToken: null,
+  metadataRecognizeToken: null,
   recognition: null,
   recognitionKeyDraft: '',
   recognitionMessage: null,
@@ -454,6 +456,10 @@ async function updateRecognitionSetting(key, value) {
     await loadRecognitionStatus();
     if (state.view === 'settings') render();
   }
+}
+
+function renderWorkspaceIfActive() {
+  if (['quality', 'library', 'organize'].includes(state.view)) render();
 }
 
 function scheduleRecognitionPoll() {
@@ -2456,6 +2462,8 @@ function resetMetadataEditorState() {
   state.metadataRecognitionError = null;
   state.metadataRecognitionMeta = null;
   state.metadataAutoTried = false;
+  state.metadataToken = null;
+  state.metadataRecognizeToken = null;
 }
 
 function resetRenameState() {
@@ -2486,6 +2494,7 @@ function browseTracks() {
   state.drawerOpen = true;
   state.trackPath = null;
   state.trackDetail = null;
+  state.drawerResult = null;
   state.drawerError = null;
   state.drawerLoading = false;
   state.drawerPickerSearch = '';
@@ -2509,6 +2518,7 @@ function openTrack(path) {
   if (drawer) drawer.hidden = false;
   state.trackPath = path;
   state.trackDetail = null;
+  state.drawerResult = null;
   state.drawerLoading = true;
   state.drawerError = null;
   state.drawerTab = 'overview';
@@ -2524,6 +2534,7 @@ async function loadTrackDetail(path) {
     const detail = await api(`/api/track?filepath=${encodeURIComponent(path)}`);
     if (state.trackPath !== path) return;
     state.trackDetail = detail;
+    state.drawerResult = detail.result ?? null;
     const fresh = state.trackMap.get(path);
     if (fresh) detail.track = fresh;
     state.drawerLoading = false;
@@ -2546,6 +2557,7 @@ function closeDrawer() {
   state.drawerOpen = false;
   state.trackPath = null;
   state.trackDetail = null;
+  state.drawerResult = null;
   state.drawerError = null;
   state.drawerLoading = false;
   state.drawerPickerSearch = '';
@@ -2776,7 +2788,7 @@ function renderDrawer() {
     return;
   }
   const track = state.trackDetail.track;
-  const result = state.drawerResult ?? state.trackDetail.result;
+  const result = state.drawerResult ?? state.trackDetail.result ?? null;
   state.drawerResult = result;
   const quality = result && result.quality;
   const tabs = [
@@ -2882,30 +2894,39 @@ async function maybeAutoRecognize() {
   if (!state.metadataEditing || state.metadataRecognizing || state.metadataAutoTried) return;
   const rec = state.recognition || {};
   if (rec.enabled === false || rec.auto_recognize === false) return;
-  if (rec.fpcalc_available === false && rec.online_configured !== true) return;
   const fields = state.metadataDraft || {};
   if (fields.title && fields.artist) return;
   state.metadataAutoTried = true;
+  if (rec.fpcalc_available === false) {
+    state.metadataRecognitionError = 'Chưa tìm thấy fpcalc (Chromaprint) trên máy nên không thể nhận diện bài hát.';
+    renderDrawerBody();
+    return;
+  }
   await recognizeTrack();
 }
 
 async function recognizeTrack() {
   const path = state.trackPath;
-  if (!path || state.metadataRecognizing) return;
+  const editorToken = state.metadataToken;
+  if (!path || state.metadataRecognizing || !state.metadataEditing) return;
   const form = $('#metadata-form');
   if (form && state.metadataDraft) {
     $$('[data-meta-field]', form).forEach((input) => {
       state.metadataDraft[input.dataset.metaField] = input.value;
     });
   }
+  const requestToken = {};
+  state.metadataRecognizeToken = requestToken;
   state.metadataRecognizing = true;
   state.metadataRecognitionError = null;
   state.metadataCandidates = null;
   state.metadataRecognitionMeta = null;
   renderDrawerBody();
+  const isCurrent = () => state.trackPath === path && state.metadataEditing &&
+    state.metadataToken === editorToken && state.metadataRecognizeToken === requestToken;
   try {
     const res = await api('/api/recognize', { method: 'POST', body: { filepath: path, online: true } });
-    if (state.trackPath !== path) return;
+    if (!isCurrent()) return;
     state.metadataCandidates = res.candidates || [];
     state.metadataRecognitionMeta = res;
     if (res.index) {
@@ -2914,9 +2935,9 @@ async function recognizeTrack() {
     }
     if (!state.metadataCandidates.length) toast('Chưa tìm thấy bài hát khớp.', 'info');
   } catch (e) {
-    if (state.trackPath === path) state.metadataRecognitionError = e.message;
+    if (isCurrent()) state.metadataRecognitionError = e.message;
   } finally {
-    if (state.trackPath === path) {
+    if (isCurrent()) {
       state.metadataRecognizing = false;
       renderDrawerBody();
     }
@@ -2924,11 +2945,11 @@ async function recognizeTrack() {
 }
 
 function renderMetadataEditor(container) {
-  const cancel = '<button type="button" class="wt-button wt-small" data-action="cancel-metadata">Huỷ</button>';
+  const cancelButton = (disabled = false) => `<button type="button" class="wt-button wt-small" data-action="cancel-metadata" ${disabled ? 'disabled' : ''}>Huỷ</button>`;
   if (state.metadataLoading) {
     container.innerHTML = `
       <div class="drawer-section">
-        <div class="row-between"><h3>Sửa metadata</h3>${cancel}</div>
+        <div class="row-between"><h3>Sửa metadata</h3>${cancelButton()}</div>
         <div class="empty-state"><span class="wt-spinner" aria-hidden="true"></span><p>Đang đọc metadata từ tệp…</p></div>
       </div>`;
     return;
@@ -2937,11 +2958,11 @@ function renderMetadataEditor(container) {
   if (!data) {
     container.innerHTML = `
       <div class="drawer-section">
-        <div class="row-between"><h3>Sửa metadata</h3>${cancel}</div>
+        <div class="row-between"><h3>Sửa metadata</h3>${cancelButton()}</div>
         <div class="notice danger"><span>${esc(state.metadataError || 'Không đọc được metadata.')}</span></div>
         <div class="row">
           <button type="button" class="wt-button wt-primary" data-action="edit-metadata">Thử lại</button>
-          ${cancel}
+          ${cancelButton()}
         </div>
       </div>`;
     return;
@@ -2949,6 +2970,7 @@ function renderMetadataEditor(container) {
   const fields = state.metadataDraft || data.fields || {};
   const value = (key) => esc(fields[key] ?? '');
   const disabled = !data.editable || state.metadataSaving;
+  const cancel = cancelButton(state.metadataSaving);
   const raw = data.raw_tags || [];
   const titlePlaceholder = data.filename_title
     ? `Chưa có tag — gợi ý từ tên tệp: ${data.filename_title}`
@@ -3029,7 +3051,10 @@ function renderMetadataEditor(container) {
 async function openMetadataEditor() {
   if (!state.trackPath) return;
   const path = state.trackPath;
+  const token = {};
   resetRenameState();
+  state.metadataToken = token;
+  state.metadataRecognizeToken = null;
   state.metadataEditing = true;
   state.metadataLoading = true;
   state.metadataError = null;
@@ -3042,21 +3067,22 @@ async function openMetadataEditor() {
   state.metadataAutoTried = false;
   if (state.drawerTab !== 'overview') state.drawerTab = 'overview';
   renderDrawerBody();
+  const isCurrent = () => state.trackPath === path && state.metadataEditing && state.metadataToken === token;
   try {
     const data = await api(`/api/metadata?filepath=${encodeURIComponent(path)}`);
-    if (state.trackPath !== path || !state.metadataEditing) return;
+    if (!isCurrent()) return;
     state.metadataData = data;
     state.metadataDraft = { ...(data.fields || {}) };
   } catch (e) {
-    if (state.trackPath !== path) return;
+    if (!isCurrent()) return;
     state.metadataError = e.message;
   } finally {
-    if (state.trackPath === path) {
+    if (isCurrent()) {
       state.metadataLoading = false;
       renderDrawerBody();
     }
   }
-  if (state.trackPath === path && state.metadataEditing && state.metadataData) {
+  if (isCurrent() && state.metadataData) {
     await maybeAutoRecognize();
   }
 }
@@ -3072,6 +3098,7 @@ async function refreshDuplicatesIfLoaded() {
 
 async function saveMetadataEditor() {
   const path = state.trackPath;
+  const editorToken = state.metadataToken;
   if (!path || !state.metadataDraft || state.metadataSaving) return;
   const form = $('#metadata-form');
   if (form) {
@@ -3082,26 +3109,34 @@ async function saveMetadataEditor() {
   state.metadataSaving = true;
   state.metadataError = null;
   renderDrawerBody();
+  const isCurrentEditor = () => state.trackPath === path && state.metadataEditing &&
+    state.metadataToken === editorToken;
   try {
     const res = await api('/api/metadata', {
       method: 'POST',
       body: { filepath: path, fields: { ...state.metadataDraft } },
     });
-    if (state.trackPath !== path) return;
     toast(`${res.message || 'Đã lưu metadata.'}${navidromeScanNote(res.navidrome_scan)}`, 'ok', 8000);
-    state.metadataEditing = false;
-    state.metadataDraft = null;
-    state.metadataData = res.metadata || null;
-    state.metadataCandidates = null;
-    state.metadataRecognitionError = null;
-    state.metadataRecognitionMeta = null;
+    clearOrganizePlanForExternalChange();
+    if (isCurrentEditor()) {
+      state.metadataEditing = false;
+      state.metadataSaving = false;
+      state.metadataDraft = null;
+      state.metadataData = res.metadata || null;
+      state.metadataCandidates = null;
+      state.metadataRecognitionError = null;
+      state.metadataRecognitionMeta = null;
+      state.metadataToken = null;
+      state.metadataRecognizeToken = null;
+    }
     await refreshLibrary(true);
     await refreshDuplicatesIfLoaded();
-    if (state.view === 'quality') renderQualityView();
-    else if (state.view === 'library') render();
-    await loadTrackDetail(path);
+    renderWorkspaceIfActive();
+    if (state.trackPath === path && state.drawerOpen) {
+      await loadTrackDetail(path);
+    }
   } catch (e) {
-    if (state.trackPath === path) {
+    if (isCurrentEditor()) {
       state.metadataError = e.message;
       state.metadataSaving = false;
       renderDrawerBody();
@@ -3109,7 +3144,7 @@ async function saveMetadataEditor() {
       toast(e.message, 'danger');
     }
   } finally {
-    if (state.trackPath === path && state.metadataSaving) {
+    if (isCurrentEditor() && state.metadataSaving) {
       state.metadataSaving = false;
       renderDrawerBody();
     }
@@ -3151,36 +3186,45 @@ async function saveRename() {
       method: 'POST',
       body: { filepath: path, filename },
     });
-    if (state.trackPath !== path) return;
     toast(`${res.message || 'Đã đổi tên tệp.'}${navidromeScanNote(res.navidrome_scan)}`, 'ok', 8000);
-    state.renameSaving = false;
-    resetRenameState();
-    if (state.organizePlan) {
-      state.organizePlan = null;
-      state.organizeMessage = {
-        tone: 'info',
-        title: 'Kế hoạch sắp xếp đã cũ',
-        text: 'Tệp vừa đổi tên; hãy tạo bản xem trước mới trước khi áp dụng.',
-      };
+    clearOrganizePlanForExternalChange(
+      'Kế hoạch sắp xếp đã cũ',
+      'Tệp vừa đổi tên; hãy tạo bản xem trước mới trước khi áp dụng.'
+    );
+    const currentTrack = state.trackPath === path;
+    if (currentTrack) {
+      state.renameSaving = false;
+      resetRenameState();
+      state.trackPath = res.new_path;
+      state.trackDetail = null;
+      state.drawerLoading = true;
+      state.drawerError = null;
+      state.drawerResult = null;
+      state.drawerTab = 'overview';
+      resetMetadataEditorState();
+      updateSidebar();
+    } else {
+      state.renameSaving = false;
     }
-    state.trackPath = res.new_path;
-    state.trackDetail = null;
-    state.drawerLoading = true;
-    state.drawerError = null;
-    state.drawerResult = null;
-    state.drawerTab = 'overview';
-    resetMetadataEditorState();
-    updateSidebar();
     await refreshLibrary(true);
     await refreshDuplicatesIfLoaded();
-    render();
-    renderDrawer();
-    loadTrackDetail(res.new_path);
+    renderWorkspaceIfActive();
+    if (currentTrack && state.drawerOpen) {
+      render();
+      renderDrawer();
+      await loadTrackDetail(res.new_path);
+    } else if (state.trackPath && state.trackDetail) {
+      renderDuplicateContext();
+    }
   } catch (e) {
-    if (state.trackPath !== path) return;
-    state.renameSaving = false;
-    state.renameError = e.message;
-    renderDrawerBody();
+    if (state.trackPath === path && state.renameEditing) {
+      state.renameSaving = false;
+      state.renameError = e.message;
+      renderDrawerBody();
+    } else {
+      state.renameSaving = false;
+      toast(e.message, 'danger');
+    }
   }
 }
 
@@ -3214,7 +3258,7 @@ function renderDrawerBody() {
   if (!container || !state.trackDetail) return;
   $$('#track-drawer .tab').forEach((btn) => btn.setAttribute('aria-selected', String(btn.dataset.tab === state.drawerTab)));
   const track = state.trackDetail.track;
-  const result = state.drawerResult ?? state.trackDetail.result;
+  const result = state.drawerResult ?? state.trackDetail.result ?? null;
   const quality = result && result.quality;
   if (state.drawerTab === 'spectrum') {
     const src = `/api/spectrogram?filepath=${encodeURIComponent(track.path)}`;
@@ -3584,14 +3628,15 @@ async function runAction(action, el, event) {
       renderDrawer();
       try {
         const result = await api('/api/scoring/analyze', { method: 'POST', body: { filepath: path, mode: 'BALANCED' } });
-        state.drawerResult = result;
+        const currentTrack = state.trackPath === path;
+        if (currentTrack) state.drawerResult = result;
         await refreshLibrary(true);
-        const fresh = state.trackMap.get(path);
-        if (fresh && state.trackDetail && state.trackDetail.track) state.trackDetail.track = fresh;
+        if (currentTrack) {
+          const fresh = state.trackMap.get(path);
+          if (fresh && state.trackDetail && state.trackDetail.track) state.trackDetail.track = fresh;
+        }
         toast(`Đã phân tích: ${(result.quality && result.quality.label) || 'xong'}.`, 'ok');
-        if (state.view === 'quality') renderQualityView();
-        else if (state.view === 'library') render();
-        renderDrawer();
+        renderWorkspaceIfActive();
       } catch (e) {
         toast(e.message, 'danger');
       } finally {
@@ -3609,9 +3654,11 @@ async function runAction(action, el, event) {
       try {
         const res = await api('/api/tag/apply', { method: 'POST', body: { filepath: path, mode } });
         toast(`${res.message || (res.success ? 'Đã ghi tag.' : 'Không ghi được tag.')}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'danger', 8000);
-        if (res.success) await refreshLibrary(true);
-        if (state.view === 'quality') renderQualityView();
-        else if (state.view === 'library') render();
+        if (res.success) {
+          clearOrganizePlanForExternalChange();
+          await refreshLibrary(true);
+          renderWorkspaceIfActive();
+        }
       } catch (e) {
         toast(e.message, 'danger');
       } finally {
@@ -3628,9 +3675,11 @@ async function runAction(action, el, event) {
       try {
         const res = await api('/api/tag/revert', { method: 'POST', body: { filepath: path } });
         toast(`${res.message || (res.success ? 'Đã khôi phục tag.' : 'Không khôi phục được.')}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'danger', 8000);
-        if (res.success) await refreshLibrary(true);
-        if (state.view === 'quality') renderQualityView();
-        else if (state.view === 'library') render();
+        if (res.success) {
+          clearOrganizePlanForExternalChange();
+          await refreshLibrary(true);
+          renderWorkspaceIfActive();
+        }
       } catch (e) {
         toast(e.message, 'danger');
       } finally {
