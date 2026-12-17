@@ -234,6 +234,32 @@ def test_apply_moves_to_album_folder_prunes_empty_artist_folders_and_rolls_back(
     assert not (tmp_path / 'Old Artist').exists()
 
 
+def test_library_scan_keeps_metadata_less_files_out_of_fake_singles_album(audio_library, tmp_path):
+    root, manifest = audio_library
+    source = root / manifest['valid_cd']['path']
+    folder = tmp_path / 'Loose'
+    untagged = make_track(source, folder / 'untagged.flac')
+    audio = FLAC(untagged)
+    for key in list(audio.keys()):
+        del audio[key]
+    audio.save()
+    make_track(source, folder / 'no_artist.flac', title='Chỉ có tên')
+    make_track(source, folder / 'single.flac', title='Đĩa đơn', artist='Ca sĩ')
+    make_track(source, folder / 'album.flac', title='Trong album', artist='Ca sĩ',
+               album='Album Thật', tracknumber='1')
+
+    snapshot = scan_library(tmp_path)
+    assert snapshot['stats']['total_tracks'] == 4
+    assert sorted(album['album'] for album in snapshot['albums']) == ['Album Thật', 'Singles']
+    unassigned = [track for track in snapshot['tracks'] if track['album_id'] is None]
+    assert {track['filename'] for track in unassigned} == {'untagged.flac', 'no_artist.flac'}
+    assert all(track['album'] == '' for track in unassigned)
+    assert all(not track['has_title_tag'] or not track['has_artist_tag'] for track in unassigned)
+    singles = next(album for album in snapshot['albums'] if album['album'] == 'Singles')
+    assert singles['track_count'] == 1
+    assert singles['album_artist'] == 'Ca sĩ'
+
+
 def test_library_scan_groups_collaboration_album_and_reads_tags(audio_library, tmp_path):
     root, manifest = audio_library
     source = root / manifest['valid_cd']['path']

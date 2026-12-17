@@ -43,6 +43,7 @@ def _read_file(path, root):
     item = {
         'path': str(path.relative_to(root)), 'filename': path.name,
         'title': '', 'artist': '', 'albumartist': '', 'album': '',
+        'has_title_tag': False, 'has_artist_tag': False,
         'track': '', 'disc': '', 'year': '',
         'duration': None, 'codec': CODEC_BY_EXT.get(ext, ext.lstrip('.')),
         'sample_rate': None, 'bit_depth': None, 'channels': None,
@@ -51,11 +52,16 @@ def _read_file(path, root):
     try:
         audio = mutagen.File(path, easy=True)
         if audio is not None:
+            title_tag = _tag(audio, 'title')
+            artist_tag = _tag(audio, 'artist')
+            albumartist_tag = _tag(audio, 'albumartist')
             item.update({
-                'title': _tag(audio, 'title'),
-                'artist': _tag(audio, 'artist'),
-                'albumartist': _tag(audio, 'albumartist'),
+                'title': title_tag,
+                'artist': artist_tag,
+                'albumartist': albumartist_tag,
                 'album': _tag(audio, 'album'),
+                'has_title_tag': bool(title_tag),
+                'has_artist_tag': bool(artist_tag or albumartist_tag),
                 'track': _tag(audio, 'tracknumber').split('/')[0],
                 'disc': _tag(audio, 'discnumber').split('/')[0],
             })
@@ -162,10 +168,16 @@ def scan_library(root, analysis_results=None):
         if album:
             album_artist = (album_artists[index] or item['albumartist'] or item['artist']
                             or 'Unknown Artist')
-        else:
+            album_id = hashlib.sha1(f'{album_artist.casefold()}\x00{album.casefold()}'.encode('utf-8')).hexdigest()[:12]
+        elif item.get('has_title_tag') and item.get('has_artist_tag'):
             album = 'Singles'
+            album_artist = album_artists[index] or item['albumartist'] or item['artist'] or 'Unknown Artist'
+            album_id = hashlib.sha1(f'{album_artist.casefold()}\x00{album.casefold()}'.encode('utf-8')).hexdigest()[:12]
+        else:
+            # Keep metadata-less files out of fake Unknown Artist/Singles albums.
+            album = ''
             album_artist = item['albumartist'] or item['artist'] or 'Unknown Artist'
-        album_id = hashlib.sha1(f'{album_artist.casefold()}\x00{album.casefold()}'.encode('utf-8')).hexdigest()[:12]
+            album_id = None
         result = _current_result(analysis_results.get(item['path']), item['path'], root)
         quality = result.get('quality') if result else None
         track = {
@@ -174,12 +186,16 @@ def scan_library(root, analysis_results=None):
                 'duration', 'codec', 'sample_rate', 'bit_depth', 'channels', 'size_bytes',
                 'format_class')},
             'album_artist': album_artist, 'album_id': album_id,
+            'has_title_tag': bool(item.get('has_title_tag')),
+            'has_artist_tag': bool(item.get('has_artist_tag')),
             'format_label': _format_label(item),
             'quality': quality,
             'score': result.get('score') if result else None,
             'analyzed': bool(result),
         }
         tracks.append(track)
+        if album_id is None:
+            continue
         entry = albums.setdefault(album_id, {
             'id': album_id, 'album': album, 'album_artist': album_artist,
             'year': item['year'], 'track_paths': [], 'format_classes': Counter(),
