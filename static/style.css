@@ -61,23 +61,6 @@ p {
   border: 0;
 }
 
-.skip-link {
-  position: fixed;
-  top: var(--space-2);
-  left: var(--space-2);
-  z-index: var(--z-skip-link);
-  padding: var(--space-2) var(--space-3);
-  background: var(--paper);
-  color: var(--foreground);
-  border: 1px solid var(--interactive-border);
-  border-radius: var(--radius-md);
-  transform: translateY(calc(var(--space-12) * -1));
-}
-
-.skip-link:focus {
-  transform: translateY(0);
-}
-
 /* Buttons */
 .wt-button {
   display: inline-flex;
