@@ -94,6 +94,7 @@ def test_metadata_api_endpoints(tmp_path, monkeypatch):
     _tone(path, 'libmp3lame')
     monkeypatch.setenv('HIRES_VAULT_DIR', str(vault))
     monkeypatch.setenv('AUDIO_TOOLS_CACHE_DIR', str(tmp_path / 'cache'))
+    monkeypatch.setenv('AUDIO_TOOLS_AUTO_INDEX', '0')
     sys.modules.pop('app', None)
     import app as app_module
     from fastapi.testclient import TestClient

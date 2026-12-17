@@ -14,6 +14,18 @@ if [ -e "$NIX_LD_LIB_DIR/libstdc++.so.6" ] && [ -e "$NIX_LD_LIB_DIR/libz.so.1" ]
     esac
 fi
 
+# Make tools installed in the user profile (Nix, pipx, local scripts) visible
+# even when the app is launched from systemd or a minimal environment.
+for bin_dir in "$HOME/.nix-profile/bin" "$HOME/.local/bin"; do
+    if [ -d "$bin_dir" ]; then
+        case ":$PATH:" in
+            *":$bin_dir:"*) ;;
+            *) PATH="$bin_dir:$PATH" ;;
+        esac
+    fi
+done
+export PATH
+
 export HIRES_VAULT_DIR="${HIRES_VAULT_DIR:-/mnt/vault/GleVault/Hires}"
 export AUDIO_TOOLS_CACHE_DIR="${AUDIO_TOOLS_CACHE_DIR:-$SCRIPT_DIR/cache}"
 export PORT="${PORT:-5050}"

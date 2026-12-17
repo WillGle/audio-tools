@@ -783,6 +783,13 @@ p {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .toggle-switch,
+  .toggle-switch::after {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
   .progress > span {
     transition: none;
   }
@@ -1717,6 +1724,102 @@ body.modal-open {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--layout-settings-min)), 1fr));
   gap: var(--space-4);
   align-items: start;
+}
+
+.settings-column {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  min-width: 0;
+}
+
+.toggle-list {
+  display: grid;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.toggle-row:last-child {
+  border-bottom: 0;
+}
+
+.toggle-copy {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+}
+
+.toggle-copy strong {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.toggle-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  margin: 2px 0 0;
+  border: 1px solid var(--interactive-border);
+  border-radius: 999px;
+  background: var(--surface-muted);
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.toggle-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: var(--shadow-sm);
+  transition: transform 150ms ease;
+}
+
+.toggle-switch:checked {
+  background: var(--primary-background);
+  border-color: var(--primary-background);
+}
+
+.toggle-switch:checked::after {
+  transform: translateX(16px);
+  background: var(--primary-foreground);
+}
+
+.toggle-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.recognition-summary {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.organize-recognition {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
 }
 
 .card {

@@ -11,10 +11,13 @@ def get_fpcalc_path() -> Optional[str]:
     p = shutil.which('fpcalc')
     if p:
         return p
-    # NixOS default store path fallback
+    # Common user-profile locations when launched outside an interactive shell.
     nix_candidates = [
+        '/run/current-system/sw/bin/fpcalc',
+        str(Path.home() / '.nix-profile' / 'bin' / 'fpcalc'),
+        str(Path.home() / '.local' / 'bin' / 'fpcalc'),
+        '/usr/local/bin/fpcalc',
         '/nix/store/3ixi5f34xanddj5qf2wzc5ibxhzpv3rw-chromaprint-1.6.0/bin/fpcalc',
-        '/run/current-system/sw/bin/fpcalc'
     ]
     for cand in nix_candidates:
         if os.path.exists(cand):

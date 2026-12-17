@@ -1,4 +1,5 @@
 """Audio Tools: album-centric library, quality checks and organizer companion for Navidrome."""
+from contextlib import asynccontextmanager, closing
 import json
 import os
 import sys
@@ -33,7 +34,8 @@ from core.paths import cache_directory, resource_root, vault_path
 from core.recognizer import (
     RecognitionService,
     delete_recognition_config,
-    write_recognition_config,
+    read_recognition_config,
+    update_recognition_config,
 )
 from core.tagger import (
     apply_audiophile_tags,
@@ -55,10 +57,22 @@ from core.audio_scoring.service import AnalysisService
 scoring_service = AnalysisService(ROOT_DIR, CACHE_DIR / 'audio_scoring.sqlite')
 recognizer = RecognitionService(ROOT_DIR, CACHE_DIR)
 
+
+@asynccontextmanager
+async def app_lifespan(_app):
+    if os.environ.get('AUDIO_TOOLS_AUTO_INDEX', '1') != '0':
+        try:
+            recognizer.auto_index_if_enabled()
+        except Exception:
+            pass
+    yield
+
+
 app = FastAPI(
     title='Audio Tools for Navidrome',
     description='Kiểm tra chất lượng nhạc, thư viện theo album và sắp xếp an toàn cho homelab.',
     version=APP_VERSION,
+    lifespan=app_lifespan,
 )
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 
@@ -602,7 +616,11 @@ class RecognitionIndexRequest(BaseModel):
 
 
 class RecognitionConfigRequest(BaseModel):
-    client_key: str = ''
+    client_key: Optional[str] = None
+    enabled: Optional[bool] = None
+    auto_index: Optional[bool] = None
+    online_lookup: Optional[bool] = None
+    auto_recognize: Optional[bool] = None
 
 
 def _apply_quality_classification_tag(path, result):
@@ -758,10 +776,23 @@ def recognition_index(payload: Optional[RecognitionIndexRequest] = None):
 
 @app.post('/api/recognize/config')
 def recognition_config(req: RecognitionConfigRequest):
+    changes = req.model_dump(exclude_none=True)
+    before = read_recognition_config(CACHE_DIR)
     try:
-        write_recognition_config(CACHE_DIR, req.client_key)
+        update_recognition_config(CACHE_DIR, **changes)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    after = read_recognition_config(CACHE_DIR)
+    if (not after['enabled'] or not after['auto_index']) and (before['enabled'] or before['auto_index']):
+        try:
+            recognizer.stop_index()
+        except Exception:
+            pass
+    if after['enabled'] and after['auto_index'] and (not before['enabled'] or not before['auto_index']):
+        try:
+            recognizer.auto_index_if_enabled()
+        except Exception:
+            pass
     return recognizer.status()
 
 

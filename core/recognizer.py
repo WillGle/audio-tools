@@ -39,20 +39,61 @@ ACOUSTID_LOOKUP_URL = 'https://api.acoustid.org/v2/lookup'
 LOCAL_MATCH_THRESHOLD = 70.0
 LOCAL_STRONG_MATCH = 90.0
 ONLINE_MATCH_THRESHOLD = 0.5
+DEFAULT_RECOGNITION_SETTINGS = {
+    'enabled': True,
+    'auto_index': True,
+    'online_lookup': True,
+    'auto_recognize': True,
+}
 
 
 def _config_file(cache_dir):
     return Path(cache_dir) / 'recognition.json'
 
 
-def read_recognition_config(cache_dir):
+def _read_raw_config(cache_dir):
     try:
         data = json.loads(_config_file(cache_dir).read_text(encoding='utf-8'))
         if isinstance(data, dict):
-            return {'client_key': str(data.get('client_key') or '').strip()}
+            return data
     except (OSError, ValueError):
         pass
-    return {'client_key': ''}
+    return {}
+
+
+def read_recognition_config(cache_dir):
+    raw = _read_raw_config(cache_dir)
+    config = {'client_key': str(raw.get('client_key') or '').strip()}
+    for key, default in DEFAULT_RECOGNITION_SETTINGS.items():
+        value = raw.get(key)
+        config[key] = value if isinstance(value, bool) else default
+    return config
+
+
+def _save_config(cache_dir, config):
+    cache_path = Path(cache_dir)
+    cache_path.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix='.recognition-', dir=cache_path)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            json.dump(config, handle)
+        try:
+            os.chmod(temporary, 0o600)
+        except OSError:
+            pass
+        os.replace(temporary, _config_file(cache_path))
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    return config
+
+
+def _validate_client_key(client_key):
+    key = str(client_key or '').strip()
+    if not key:
+        raise ValueError('AcoustID client key không được để trống.')
+    if len(key) > 120 or not re.fullmatch(r'[A-Za-z0-9_-]{4,120}', key):
+        raise ValueError('AcoustID client key không hợp lệ (chỉ gồm chữ, số, _ hoặc -, 4–120 ký tự).')
+    return key
 
 
 def resolve_client_key(cache_dir):
@@ -63,7 +104,8 @@ def resolve_client_key(cache_dir):
 
 
 def public_recognition_config(cache_dir):
-    saved = read_recognition_config(cache_dir).get('client_key', '').strip()
+    config = read_recognition_config(cache_dir)
+    saved = config['client_key']
     env_key = os.environ.get('ACOUSTID_CLIENT_KEY', '').strip()
     key = env_key or saved
     return {
@@ -71,33 +113,36 @@ def public_recognition_config(cache_dir):
         'client_key_saved': bool(saved),
         'client_key_source': 'env' if env_key else ('settings' if saved else ''),
         'client_key_hint': key[-4:] if key else '',
+        'enabled': config['enabled'],
+        'auto_index': config['auto_index'],
+        'online_lookup': config['online_lookup'],
+        'auto_recognize': config['auto_recognize'],
     }
 
 
 def write_recognition_config(cache_dir, client_key):
-    key = str(client_key or '').strip()
-    if not key:
-        raise ValueError('AcoustID client key không được để trống.')
-    if len(key) > 120 or not re.fullmatch(r'[A-Za-z0-9_-]{4,120}', key):
-        raise ValueError('AcoustID client key không hợp lệ (chỉ gồm chữ, số, _ hoặc -, 4–120 ký tự).')
-    cache_path = Path(cache_dir)
-    cache_path.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix='.recognition-', dir=cache_path)
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-            json.dump({'client_key': key}, handle)
-        try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
-        os.replace(temporary, _config_file(cache_path))
-    finally:
-        Path(temporary).unlink(missing_ok=True)
-    return public_recognition_config(cache_path)
+    config = read_recognition_config(cache_dir)
+    config['client_key'] = _validate_client_key(client_key)
+    _save_config(cache_dir, config)
+    return public_recognition_config(cache_dir)
+
+
+def update_recognition_config(cache_dir, **changes):
+    config = read_recognition_config(cache_dir)
+    if changes.get('client_key') is not None:
+        config['client_key'] = _validate_client_key(changes['client_key'])
+    for key in DEFAULT_RECOGNITION_SETTINGS:
+        if key in changes and changes[key] is not None:
+            config[key] = bool(changes[key])
+    _save_config(cache_dir, config)
+    return public_recognition_config(cache_dir)
 
 
 def delete_recognition_config(cache_dir):
-    _config_file(cache_dir).unlink(missing_ok=True)
+    config = read_recognition_config(cache_dir)
+    config['client_key'] = ''
+    if _config_file(cache_dir).exists():
+        _save_config(cache_dir, config)
     return public_recognition_config(cache_dir)
 
 
@@ -149,6 +194,7 @@ class RecognitionService:
         self.db = self.cache_dir / 'fingerprints.sqlite'
         self._lock = threading.Lock()
         self._state_lock = threading.Lock()
+        self._cancel = threading.Event()
         self._thread = None
         self._progress = self._empty_progress()
         with closing(self.connect()) as conn:
@@ -219,10 +265,21 @@ class RecognitionService:
                     continue
                 yield resolved, str(resolved.relative_to(root))
 
+    def auto_index_if_enabled(self):
+        config = read_recognition_config(self.cache_dir)
+        if not config['enabled'] or not config['auto_index'] or not get_fpcalc_path():
+            return self.status()
+        return self.start_index(force=False)
+
+    def stop_index(self):
+        self._cancel.set()
+        return self.status()
+
     def start_index(self, force=False):
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return self.status()
+            self._cancel.clear()
             with self._state_lock:
                 self._progress = self._empty_progress()
                 self._progress['force'] = bool(force)
@@ -259,6 +316,8 @@ class RecognitionService:
                 }
                 pending = 0
                 for processed, (full, rel) in enumerate(files, 1):
+                    if self._cancel.is_set():
+                        break
                     try:
                         stat = full.stat()
                         previous = existing.get(rel)
@@ -456,6 +515,9 @@ class RecognitionService:
 
     def recognize(self, rel, online=True):
         rel = str(rel)
+        config = read_recognition_config(self.cache_dir)
+        if not config['enabled']:
+            raise RuntimeError('Nhận diện bài hát đang tắt trong Cài đặt.')
         path = vault_path(self.root, rel)
         if not path.is_file():
             raise FileNotFoundError('Không tìm thấy tệp âm thanh')
@@ -471,7 +533,7 @@ class RecognitionService:
         online_candidates = []
         if not key:
             online_status['skipped'] = 'not_configured'
-        elif not online:
+        elif not online or not config['online_lookup']:
             online_status['skipped'] = 'disabled'
         elif local and local[0]['match_pct'] >= LOCAL_STRONG_MATCH:
             online_status['skipped'] = 'local_match'

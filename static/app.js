@@ -47,6 +47,9 @@ const state = {
   organizeMessage: null,
   editPath: null,
   editValue: '',
+  organizeRecognizingPath: null,
+  organizeRecognition: null,
+  organizeBatch: null,
 
   trackPath: null,
   trackDetail: null,
@@ -68,6 +71,7 @@ const state = {
   metadataRecognizing: false,
   metadataRecognitionError: null,
   metadataRecognitionMeta: null,
+  metadataAutoTried: false,
   recognition: null,
   recognitionKeyDraft: '',
   recognitionMessage: null,
@@ -390,6 +394,21 @@ async function loadRecognitionStatus() {
   }
   scheduleRecognitionPoll();
   return state.recognition;
+}
+
+async function updateRecognitionSetting(key, value) {
+  try {
+    state.recognition = await api('/api/recognize/config', { method: 'POST', body: { [key]: value } });
+    state.recognitionMessage = { tone: 'success', text: 'Đã lưu cài đặt nhận diện.' };
+    scheduleRecognitionPoll();
+    if (state.view === 'settings') render();
+    if (state.trackPath && state.metadataEditing) renderDrawerBody();
+    toast('Đã cập nhật cài đặt nhận diện.', 'ok');
+  } catch (e) {
+    toast(e.message, 'danger');
+    await loadRecognitionStatus();
+    if (state.view === 'settings') render();
+  }
 }
 
 function scheduleRecognitionPoll() {
@@ -1151,6 +1170,14 @@ const ORGANIZE_STATUS = {
 function renderOrganizeView() {
   const plan = state.organizePlan;
   const counts = plan ? plan.counts : null;
+  const missingReview = plan ? plan.items.filter((item) => item.status === 'REVIEW' && (!item.title || !item.artist)).length : 0;
+  const rec = state.recognition || {};
+  const recBusy = Boolean(state.organizeBatch && state.organizeBatch.running);
+  const indexRunning = Boolean(rec.index && rec.index.running);
+  const recBlocked = rec.enabled === false || rec.fpcalc_available === false || recBusy || indexRunning;
+  const recButtonLabel = recBusy ? 'Đang nhận diện…'
+    : indexRunning ? 'Chromaprint đang lập chỉ mục…'
+      : `Nhận diện thiếu metadata (${missingReview})`;
   $('#view').innerHTML = `
     <div class="page-head">
       <div>
@@ -1209,6 +1236,9 @@ function renderOrganizeView() {
               <p class="wt-meta">${esc(plan.layout || 'AlbumArtist/Album/Track - Title')}${plan.folder ? ` · Thư mục: ${esc(plan.folder)}` : ' · Toàn bộ kho'}</p>
             </div>
             <div class="row">
+              ${plan && missingReview ? `<button class="wt-button" type="button" data-action="organize-recognize-batch" ${recBlocked ? 'disabled' : ''}>
+                ${recBusy ? '<span class="wt-spinner" aria-hidden="true"></span>' : ''}${recButtonLabel}
+              </button>` : ''}
               <button class="wt-button wt-primary" type="button" data-action="organize-apply" ${counts && counts.READY > 0 ? '' : 'disabled'}>
                 Áp dụng${counts ? ` (${counts.READY})` : ''}
               </button>
@@ -1226,6 +1256,7 @@ function renderOrganizeView() {
               <input id="organize-search" type="search" value="${esc(state.organizeSearch)}" placeholder="Lọc kế hoạch…">
             </label>
           </div>
+          <div id="organize-batch-status"></div>
           <div id="organize-groups-container"></div>
         </div>` : `<div class="empty-state">
           <h3>Chưa có bản xem trước</h3>
@@ -1233,7 +1264,203 @@ function renderOrganizeView() {
         </div>`}
       </section>
     </div>`;
-  if (plan) renderOrganizeGroups();
+  if (plan) {
+    renderOrganizeGroups();
+    renderOrganizeBatchStatus();
+  }
+}
+
+function renderOrganizeBatchStatus() {
+  const container = $('#organize-batch-status');
+  if (!container) return;
+  const batch = state.organizeBatch;
+  if (!batch) {
+    container.innerHTML = '';
+    return;
+  }
+  const pct = batch.total ? Math.round((batch.done / batch.total) * 100) : 0;
+  container.innerHTML = `<div class="notice ${batch.running ? 'info' : (batch.identified ? 'success' : 'info')}">
+    <div class="stack-sm">
+      <div class="row-between">
+        <span>${batch.running ? `Đang nhận diện Chromaprint ${batch.done}/${batch.total} bài…` : 'Nhận diện Chromaprint đã dừng'}</span>
+        ${batch.running ? '<button type="button" class="wt-button wt-small" data-action="organize-batch-cancel">Dừng</button>' : ''}
+      </div>
+      <div class="progress" role="progressbar" aria-label="Tiến độ nhận diện Chromaprint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
+      <span class="wt-meta">Đã điền metadata: ${batch.identified} · Chưa đủ chắc chắn: ${batch.skipped} · Lỗi: ${batch.failed}${batch.current ? ` · Đang xử lý: ${esc(batch.current)}` : ''}</span>
+    </div>
+  </div>`;
+}
+
+function organizeRecognitionPanel(item) {
+  const rec = state.organizeRecognition;
+  if (!rec || rec.path !== item.original_path) return '';
+  if (rec.loading) {
+    return `<div class="organize-recognition"><div class="recognition-loading"><span class="wt-spinner" aria-hidden="true"></span><span class="wt-meta">Đang trích vân tay Chromaprint và so khớp âm thanh…</span></div></div>`;
+  }
+  let html = `<div class="organize-recognition">`;
+  if (rec.error) {
+    html += `<div class="notice danger"><span>${esc(rec.error)}</span></div></div>`;
+    return html;
+  }
+  const meta = rec.meta || {};
+  const online = meta.online_status || {};
+  const candidates = rec.candidates || [];
+  if (online.error) html += `<div class="notice warn"><span>AcoustID: ${esc(online.error)}</span></div>`;
+  if (!candidates.length) {
+    const hints = [];
+    const idx = meta.index || {};
+    if (idx.index && idx.index.running) hints.push('thư viện đang lập chỉ mục');
+    else if (!(idx.indexed_count > 0)) hints.push('thư viện chưa có chỉ mục');
+    if (!online.configured) hints.push('chưa cấu hình AcoustID client key');
+    html += `<div class="notice info"><span>Không tìm thấy bài hát khớp.${hints.length ? ` Gợi ý: ${esc(hints.join('; '))}.` : ''}</span></div>`;
+  } else {
+    html += `<div class="row-between"><span class="wt-meta">Kết quả Chromaprint</span><button type="button" class="wt-button wt-small" data-action="organize-recognition-close">Đóng</button></div>`;
+    html += `<div class="recognition-results">${candidates.map((candidate, index) => {
+      const sub = [candidate.artist, candidate.album, candidate.year].filter(Boolean).join(' · ') || 'Không có thông tin';
+      const source = candidate.source === 'acoustid' ? 'AcoustID' : 'Thư viện';
+      return `<div class="recognition-candidate">
+        <div class="row-between">
+          <div><strong>${esc(candidate.title || 'Không rõ tên')}</strong><div class="wt-meta">${esc(sub)}</div></div>
+          <span class="badge tone-${candidate.source === 'acoustid' ? 'info' : 'ok'}">${source} · ${Math.round(Number(candidate.match_pct) || 0)}%</span>
+        </div>
+        <div class="row-between">
+          <span class="wt-meta">${esc(candidate.source === 'acoustid' ? 'AcoustID' : (candidate.filepath || ''))}</span>
+          <button type="button" class="wt-button wt-small wt-primary" data-action="organize-apply-recognition" data-path="${esc(item.original_path)}" data-index="${index}">Điền metadata</button>
+        </div>
+      </div>`;
+    }).join('')}</div>`;
+  }
+  html += '</div>';
+  return html;
+}
+
+async function recognizeOrganizeItem(path) {
+  if (!path || state.organizeRecognizingPath) return;
+  state.organizeRecognizingPath = path;
+  state.organizeRecognition = { path, loading: true, candidates: [], meta: null, error: null };
+  renderOrganizeGroups();
+  try {
+    const res = await api('/api/recognize', { method: 'POST', body: { filepath: path, online: true } });
+    state.organizeRecognition = {
+      path, loading: false, candidates: res.candidates || [], meta: res, error: null,
+    };
+    if (res.index) {
+      state.recognition = res.index;
+      scheduleRecognitionPoll();
+    }
+  } catch (e) {
+    state.organizeRecognition = {
+      path, loading: false, candidates: [], meta: null, error: e.message,
+    };
+  } finally {
+    state.organizeRecognizingPath = null;
+    if (state.view === 'organize') renderOrganizeGroups();
+  }
+}
+
+async function reloadOrganizePlan() {
+  if (!state.organizePlan) return;
+  try {
+    const plan = await api('/api/organize/preview', {
+      method: 'POST',
+      body: { folder: state.organizeFolder.trim(), filename_format: state.organizeFormat },
+    });
+    state.organizePlan = plan;
+    state.editPath = null;
+    state.editValue = '';
+    if (state.view === 'organize') renderOrganizeView();
+  } catch (e) {
+    toast(`Không làm mới được kế hoạch: ${e.message}`, 'danger');
+  }
+}
+
+async function applyOrganizeRecognition(path, index) {
+  const rec = state.organizeRecognition;
+  if (!rec || rec.path !== path) return;
+  const candidate = (rec.candidates || [])[Number(index)];
+  const fields = candidateFields(candidate);
+  if (!fields) {
+    toast('Kết quả nhận diện không có tên bài/nghệ sĩ để điền.', 'warn');
+    return;
+  }
+  try {
+    const res = await api('/api/metadata', {
+      method: 'POST',
+      body: { filepath: path, fields },
+    });
+    toast(`${res.message || 'Đã lưu metadata.'} Đang cập nhật kế hoạch sắp xếp…`, 'ok');
+    state.organizeRecognition = null;
+    await refreshLibrary(true);
+    await reloadOrganizePlan();
+  } catch (e) {
+    toast(e.message, 'danger');
+  }
+}
+
+async function organizeBatchMissing() {
+  if (!state.organizePlan || (state.organizeBatch && state.organizeBatch.running)) return;
+  const rec = state.recognition || {};
+  if (rec.enabled === false) {
+    toast('Nhận diện bài hát đang tắt trong Cài đặt.', 'warn');
+    return;
+  }
+  if (rec.fpcalc_available === false) {
+    toast('Chưa có fpcalc (Chromaprint) trên máy.', 'warn');
+    return;
+  }
+  if (rec.index && rec.index.running) {
+    toast('Chromaprint đang lập chỉ mục thư viện — đợi hoàn tất rồi thử lại.', 'info');
+    return;
+  }
+  const targets = filteredOrganizeItems().filter((item) => item.status === 'REVIEW' && (!item.title || !item.artist));
+  if (!targets.length) {
+    toast('Không có bài thiếu metadata trong danh sách đang xem.', 'info');
+    return;
+  }
+  if (!confirm(`Nhận diện Chromaprint cho ${targets.length} bài đang xem? Các bài có kết quả khớp mạnh (≥ 85%) sẽ được điền metadata tự động; bạn vẫn xem lại kế hoạch trước khi bấm Áp dụng.`)) return;
+  state.organizeBatch = {
+    running: true, cancel: false, total: targets.length, done: 0,
+    identified: 0, skipped: 0, failed: 0, current: '',
+  };
+  renderOrganizeBatchStatus();
+  for (const item of targets) {
+    if (!state.organizeBatch || state.organizeBatch.cancel) break;
+    state.organizeBatch.current = item.original_path;
+    try {
+      const res = await api('/api/recognize', { method: 'POST', body: { filepath: item.original_path, online: true } });
+      const top = (res.candidates || [])[0];
+      const strong = top && Number(top.match_pct) >= 85 && (top.source === 'local' || top.source === 'acoustid');
+      const fields = strong ? candidateFields(top) : null;
+      if (fields && (fields.title || fields.artist)) {
+        await api('/api/metadata', {
+          method: 'POST',
+          body: { filepath: item.original_path, fields, defer_scan: true },
+        });
+        state.organizeBatch.identified += 1;
+      } else {
+        state.organizeBatch.skipped += 1;
+      }
+    } catch (e) {
+      state.organizeBatch.failed += 1;
+    }
+    state.organizeBatch.done += 1;
+    renderOrganizeBatchStatus();
+  }
+  const batch = state.organizeBatch;
+  const cancelled = Boolean(batch.cancel);
+  state.organizeBatch = null;
+  state.organizeMessage = {
+    tone: cancelled ? 'warn' : (batch.identified ? 'success' : 'info'),
+    title: 'Nhận diện Chromaprint hoàn tất',
+    text: `Đã điền metadata ${batch.identified}/${batch.total} bài; ${batch.skipped} bài chưa đủ chắc chắn; ${batch.failed} lỗi.${cancelled ? ' Đã dừng theo yêu cầu.' : ''} Xem lại kế hoạch trước khi áp dụng sắp xếp.`,
+  };
+  await refreshLibrary(true);
+  await reloadOrganizePlan();
+  if (state.navidrome && state.navidrome.configured && batch.identified > 0) {
+    try {
+      await api('/api/navidrome/scan', { method: 'POST', body: { full_scan: false } });
+    } catch (e) {}
+  }
 }
 
 function filteredOrganizeItems() {
@@ -1272,6 +1499,13 @@ function renderOrganizeGroups() {
         const status = ORGANIZE_STATUS[item.status] || { label: item.status, tone: 'muted' };
         const editing = state.editPath === item.original_path;
         const unchanged = item.dest_path === item.original_path;
+        const rec = state.recognition || {};
+        const canRecognize = item.status === 'REVIEW';
+        const recDisabled = rec.enabled === false || rec.fpcalc_available === false;
+        const recognizing = state.organizeRecognizingPath === item.original_path;
+        const recActive = Boolean(state.organizeRecognition && state.organizeRecognition.path === item.original_path);
+        const recLabel = recognizing ? '<span class="wt-spinner" aria-hidden="true"></span>Đang nhận diện…'
+          : recActive ? 'Nhận diện lại' : 'Nhận diện Chromaprint';
         return `<div class="organize-row">
           <div class="organize-row-head">
             <div class="path-compare">
@@ -1288,12 +1522,16 @@ function renderOrganizeGroups() {
           </div>
           <div class="row-between">
             <span class="wt-meta">${esc(item.reason || '')}</span>
-            ${editing ? `<div class="inline-edit">
-              <input id="organize-edit-input" class="input" type="text" value="${esc(state.editValue)}" aria-label="Tên file mới cho ${esc(item.title)}">
-              <button type="button" class="wt-button wt-small wt-primary" data-action="organize-save-edit" data-path="${esc(item.original_path)}">Lưu tên</button>
-              <button type="button" class="wt-button wt-small" data-action="organize-cancel-edit">Hủy</button>
-            </div>` : item.dest_path && item.status !== 'REVIEW' ? `<button type="button" class="wt-button wt-small" data-action="organize-edit" data-path="${esc(item.original_path)}" data-dest="${esc(item.dest_path)}">Sửa tên</button>` : ''}
+            <div class="row">
+              ${canRecognize ? `<button type="button" class="wt-button wt-small" data-action="organize-recognize" data-path="${esc(item.original_path)}" ${recognizing || recDisabled ? 'disabled' : ''} title="${recDisabled ? 'Nhận diện đang tắt hoặc thiếu fpcalc' : 'Nhận diện bằng vân tay Chromaprint'}">${recLabel}</button>` : ''}
+              ${editing ? `<div class="inline-edit">
+                <input id="organize-edit-input" class="input" type="text" value="${esc(state.editValue)}" aria-label="Tên file mới cho ${esc(item.title)}">
+                <button type="button" class="wt-button wt-small wt-primary" data-action="organize-save-edit" data-path="${esc(item.original_path)}">Lưu tên</button>
+                <button type="button" class="wt-button wt-small" data-action="organize-cancel-edit">Hủy</button>
+              </div>` : item.dest_path && item.status !== 'REVIEW' ? `<button type="button" class="wt-button wt-small" data-action="organize-edit" data-path="${esc(item.original_path)}" data-dest="${esc(item.dest_path)}">Sửa tên</button>` : ''}
+            </div>
           </div>
+          ${organizeRecognitionPanel(item)}
         </div>`;
       }).join('')}
     </div>`).join('');
@@ -1320,121 +1558,154 @@ function renderSettingsView() {
   const rec = state.recognition;
   const recIndex = rec && rec.index ? rec.index : {};
   const recMsg = state.recognitionMessage;
+  const recEnabled = rec ? rec.enabled !== false : true;
+  const fpcalcOk = rec ? rec.fpcalc_available !== false : false;
+  const recStatusTone = !rec ? 'muted' : !fpcalcOk ? 'warn' : !recEnabled ? 'muted' : 'ok';
+  const recStatusLabel = !rec ? 'Đang tải…' : !fpcalcOk ? 'Thiếu fpcalc' : !recEnabled ? 'Đang tắt' : 'Sẵn sàng';
+  const indexRunning = Boolean(recIndex.running);
+  const indexPct = recIndex.total ? Math.min(100, Math.round(((Number(recIndex.processed) || 0) / recIndex.total) * 100)) : 0;
   $('#view').innerHTML = `
     <div class="page-head">
       <div>
         <h1>Cài đặt</h1>
-        <p class="page-sub">Kết nối Navidrome / Subsonic, xem vị trí kho nhạc và quản lý sao lưu tag.</p>
+        <p class="page-sub">Tính năng ready theo mặc định, chỉ cần bật/tắt; cấu hình Navidrome, kho nhạc và sao lưu tag.</p>
       </div>
     </div>
     <div class="settings-grid">
-      <section class="card" aria-labelledby="vault-settings-title">
-        <div class="section-head">
-          <h2 id="vault-settings-title">Kho nhạc</h2>
-          <button type="button" class="wt-button wt-small" data-action="refresh-status">Làm mới</button>
-        </div>
-        ${st.root_exists === false ? '<div class="notice danger"><span>Không tìm thấy thư mục kho nhạc. Kiểm tra biến môi trường HIRES_VAULT_DIR.</span></div>' : ''}
-        <dl class="kv-grid">
-          <div class="kv"><dt>Thư mục nhạc</dt><dd class="mono">${esc(st.root_directory || '—')}</dd></div>
-          <div class="kv"><dt>Thư mục cache</dt><dd class="mono">${esc(st.cache_directory || '—')}</dd></div>
-          <div class="kv"><dt>Thư viện</dt><dd>${stats.total_albums ?? '—'} album · ${stats.total_tracks ?? '—'} bài · ${fmtBytes(stats.total_bytes || 0)}</dd></div>
-          <div class="kv"><dt>Phiên bản</dt><dd>${esc(st.version || '—')}</dd></div>
-        </dl>
-        <div class="row">
-          <button type="button" class="wt-button" data-action="toggle-theme">Chuyển giao diện sáng/tối</button>
-        </div>
-      </section>
-
-      <section class="card" aria-labelledby="recognition-settings-title">
-        <div class="section-head">
-          <h2 id="recognition-settings-title">Nhận diện bài hát</h2>
-          <span class="badge tone-${rec && rec.fpcalc_available ? 'ok' : 'warn'}">${rec && rec.fpcalc_available ? 'Sẵn sàng' : 'Thiếu fpcalc'}</span>
-        </div>
-        <p class="wt-description">Trích vân tay âm thanh Chromaprint để tìm bài hát khi metadata trống: khớp với bài đã có tag trong thư viện, và có thể tra AcoustID. Khi bật AcoustID, chỉ vân tay và thời lượng được gửi đi — không gửi nội dung âm thanh.</p>
-        ${rec && !rec.fpcalc_available ? '<div class="notice danger"><span>Chưa tìm thấy fpcalc (Chromaprint) trên máy. Cài libchromaprint-tools hoặc dùng bản Docker/Windows đã đóng gói sẵn.</span></div>' : ''}
-        <dl class="kv-grid">
-          <div class="kv"><dt>Chỉ mục thư viện</dt><dd>${rec ? `${rec.indexed_count || 0} bài${recIndex.running ? ` · đang lập chỉ mục ${recIndex.processed || 0}/${recIndex.total || 0}` : ''}` : 'Đang tải…'}</dd></div>
-          <div class="kv"><dt>Lần lập chỉ mục gần nhất</dt><dd>${esc(fmtDateTime(rec && rec.last_indexed_at))}</dd></div>
-          <div class="kv"><dt>AcoustID</dt><dd>${rec && rec.online_configured ? `Đã cấu hình${rec.client_key_source === 'env' ? ' (biến môi trường)' : ''}${rec.client_key_hint ? ` · …${esc(rec.client_key_hint)}` : ''}` : 'Chưa cấu hình'}</dd></div>
-        </dl>
-        ${recIndex.error ? `<div class="notice danger"><span>${esc(recIndex.error)}</span></div>` : ''}
-        ${recMsg ? `<div class="notice ${recMsg.tone || 'info'}"><span>${esc(recMsg.text || recMsg)}</span></div>` : ''}
-        <div class="row">
-          <button type="button" class="wt-button" data-action="recognition-index" ${!rec || !rec.fpcalc_available || recIndex.running ? 'disabled' : ''}>
-            ${recIndex.running ? '<span class="wt-spinner" aria-hidden="true"></span>Đang lập chỉ mục…' : (rec && rec.indexed_count ? 'Cập nhật chỉ mục' : 'Lập chỉ mục thư viện')}
-          </button>
-          <button type="button" class="wt-button wt-small" data-action="refresh-recognition">Làm mới trạng thái</button>
-        </div>
-        <div class="stack-sm">
-          <label class="field"><span>AcoustID client key (tùy chọn)</span>
-            <input id="settings-acoustid-key" type="text" value="${esc(state.recognitionKeyDraft || '')}" placeholder="${rec && rec.online_configured ? (rec.client_key_source === 'env' ? 'Đang dùng ACOUSTID_CLIENT_KEY từ môi trường' : 'Đã lưu — nhập key mới để thay') : 'Dán client key từ acoustid.org/new-application'}" autocomplete="off" spellcheck="false">
-            <span class="field-help">Tạo client key miễn phí tại <a href="https://acoustid.org/new-application" target="_blank" rel="noopener">acoustid.org/new-application</a>. Cũng có thể đặt biến môi trường <span class="mono">ACOUSTID_CLIENT_KEY</span>.</span>
-          </label>
+      <div class="settings-column">
+        <section class="card" aria-labelledby="vault-settings-title">
+          <div class="section-head">
+            <h2 id="vault-settings-title">Kho nhạc</h2>
+            <button type="button" class="wt-button wt-small" data-action="refresh-status">Làm mới</button>
+          </div>
+          ${st.root_exists === false ? '<div class="notice danger"><span>Không tìm thấy thư mục kho nhạc. Kiểm tra biến môi trường HIRES_VAULT_DIR.</span></div>' : ''}
+          <dl class="kv-grid">
+            <div class="kv"><dt>Thư mục nhạc</dt><dd class="mono">${esc(st.root_directory || '—')}</dd></div>
+            <div class="kv"><dt>Thư mục cache</dt><dd class="mono">${esc(st.cache_directory || '—')}</dd></div>
+            <div class="kv"><dt>Thư viện</dt><dd>${stats.total_albums ?? '—'} album · ${stats.total_tracks ?? '—'} bài · ${fmtBytes(stats.total_bytes || 0)}</dd></div>
+            <div class="kv"><dt>Phiên bản</dt><dd>${esc(st.version || '—')}</dd></div>
+          </dl>
           <div class="row">
-            <button type="button" class="wt-button wt-small wt-primary" data-action="save-acoustid">Lưu key</button>
-            <button type="button" class="wt-button wt-small" data-action="clear-acoustid" ${rec && rec.client_key_saved ? '' : 'disabled'}>Xóa key đã lưu</button>
+            <button type="button" class="wt-button" data-action="toggle-theme">Chuyển giao diện sáng/tối</button>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section class="card" aria-labelledby="navidrome-settings-title">
-        <div class="section-head">
-          <h2 id="navidrome-settings-title">Navidrome / Subsonic</h2>
-          <span class="badge tone-${cfg.configured ? 'ok' : 'muted'}">${cfg.configured ? 'Đã cấu hình' : 'Chưa cấu hình'}</span>
-        </div>
-        <p class="wt-description">Dùng chung thư mục nhạc với Navidrome (hoặc máy chủ Subsonic tương thích). Sau khi sắp xếp hoặc ghi tag, ứng dụng yêu cầu Navidrome quét lại thư viện.</p>
-        <form id="navidrome-form" class="stack" autocomplete="off">
-          <div class="field-row">
-            <label class="field"><span>URL máy chủ</span>
-              <input id="settings-server-url" type="url" value="${esc(draft.server_url)}" placeholder="http://navidrome:4533" required>
-            </label>
-            <label class="field"><span>Tài khoản</span>
-              <input id="settings-username" type="text" value="${esc(draft.username)}" placeholder="Tên đăng nhập" autocomplete="username">
-            </label>
-            <label class="field"><span>Mật khẩu</span>
-              <input id="settings-password" type="password" value="${esc(state.settingsPassword || '')}" placeholder="${cfg.password_saved ? 'Đã lưu — để trống để giữ' : 'Mật khẩu'}" autocomplete="current-password">
-            </label>
+        <section class="card" aria-labelledby="navidrome-settings-title">
+          <div class="section-head">
+            <h2 id="navidrome-settings-title">Navidrome / Subsonic</h2>
+            <span class="badge tone-${cfg.configured ? 'ok' : 'muted'}">${cfg.configured ? 'Đã cấu hình' : 'Chưa cấu hình'}</span>
           </div>
-          ${state.settingsMessage ? `<div class="notice ${state.settingsMessage.tone || 'info'}"><span>${esc(state.settingsMessage.text || state.settingsMessage)}</span></div>` : ''}
-          ${test ? `<div class="notice ${test.success ? 'success' : 'danger'}"><span>${esc(test.message || (test.success ? 'Kết nối thành công' : 'Kết nối thất bại'))}</span></div>` : ''}
-          <div class="form-actions row">
-            <button type="button" class="wt-button wt-primary" data-action="navidrome-save">Lưu kết nối</button>
-            <button type="button" class="wt-button" data-action="navidrome-test">Kiểm tra kết nối</button>
-            <button type="button" class="wt-button" data-action="navidrome-scan">Quét thư viện</button>
-            <button type="button" class="wt-button" data-action="navidrome-scan-status">Trạng thái quét</button>
-          </div>
-          <div class="row-between">
-            <label class="row"><input id="settings-full-scan" type="checkbox"> <span class="wt-meta">Quét đầy đủ khi yêu cầu Navidrome quét</span></label>
-            <button type="button" class="wt-button wt-small" data-action="navidrome-disconnect" ${cfg.configured ? '' : 'disabled'}>Ngắt kết nối</button>
-          </div>
-        </form>
-      </section>
+          <p class="wt-description">Dùng chung thư mục nhạc với Navidrome (hoặc máy chủ Subsonic tương thích). Sau khi sắp xếp hoặc ghi tag, ứng dụng yêu cầu Navidrome quét lại thư viện.</p>
+          <form id="navidrome-form" class="stack" autocomplete="off">
+            <div class="field-row">
+              <label class="field"><span>URL máy chủ</span>
+                <input id="settings-server-url" type="url" value="${esc(draft.server_url)}" placeholder="http://navidrome:4533" required>
+              </label>
+              <label class="field"><span>Tài khoản</span>
+                <input id="settings-username" type="text" value="${esc(draft.username)}" placeholder="Tên đăng nhập" autocomplete="username">
+              </label>
+              <label class="field"><span>Mật khẩu</span>
+                <input id="settings-password" type="password" value="${esc(state.settingsPassword || '')}" placeholder="${cfg.password_saved ? 'Đã lưu — để trống để giữ' : 'Mật khẩu'}" autocomplete="current-password">
+              </label>
+            </div>
+            ${state.settingsMessage ? `<div class="notice ${state.settingsMessage.tone || 'info'}"><span>${esc(state.settingsMessage.text || state.settingsMessage)}</span></div>` : ''}
+            ${test ? `<div class="notice ${test.success ? 'success' : 'danger'}"><span>${esc(test.message || (test.success ? 'Kết nối thành công' : 'Kết nối thất bại'))}</span></div>` : ''}
+            <div class="form-actions row">
+              <button type="button" class="wt-button wt-primary" data-action="navidrome-save">Lưu kết nối</button>
+              <button type="button" class="wt-button" data-action="navidrome-test">Kiểm tra kết nối</button>
+              <button type="button" class="wt-button" data-action="navidrome-scan">Quét thư viện</button>
+              <button type="button" class="wt-button" data-action="navidrome-scan-status">Trạng thái quét</button>
+            </div>
+            <div class="row-between">
+              <label class="row"><input id="settings-full-scan" type="checkbox"> <span class="wt-meta">Quét đầy đủ khi yêu cầu Navidrome quét</span></label>
+              <button type="button" class="wt-button wt-small" data-action="navidrome-disconnect" ${cfg.configured ? '' : 'disabled'}>Ngắt kết nối</button>
+            </div>
+          </form>
+        </section>
 
-      <section class="card" aria-labelledby="playlists-settings-title">
-        <div class="section-head">
-          <h2 id="playlists-settings-title">Smart Playlist</h2>
-          <button type="button" class="wt-button wt-small" data-action="refresh-playlists">Làm mới</button>
-        </div>
-        <p class="wt-description">Tạo tệp .nsp trong thư mục nhạc để Navidrome lọc theo chất lượng đã ghi tag. Đây chỉ là bộ lọc theo tag, không xác minh nguồn master.</p>
-        ${state.playlistsError ? `<div class="notice danger"><span>${esc(state.playlistsError)}</span></div>` : ''}
-        ${playlists === null ? '<div class="empty-state"><span class="wt-spinner" aria-hidden="true"></span><p>Đang tải danh sách playlist…</p></div>'
-          : !playlists.length ? '<div class="empty-state"><p>Chưa có mẫu smart playlist.</p></div>'
-            : `<div class="playlist-list">${playlists.map((pl) => `
-                <div class="playlist-row">
-                  <div><strong>${esc(pl.name)}</strong><p>${esc(pl.description || '')} · <span class="mono">${esc(pl.filename)}</span></p></div>
-                  <button type="button" class="wt-button wt-small" data-action="install-playlist" data-file="${esc(pl.filename)}" ${pl.installed ? 'disabled' : ''}>${pl.installed ? 'Đã cài' : 'Cài đặt'}</button>
-                </div>`).join('')}</div>`}
-      </section>
+        <section class="card" aria-labelledby="tags-settings-title">
+          <div class="section-head">
+            <h2 id="tags-settings-title">Ghi tag &amp; hoàn tác</h2>
+          </div>
+          <p class="wt-description">Ứng dụng sao lưu tag gốc vào SQLite trước khi ghi nhãn chất lượng hoặc ReplayGain. Nút dưới đây khôi phục metadata gốc cho toàn bộ tệp đã ghi tag.</p>
+          <div class="row">
+            <button type="button" class="wt-button" data-action="rollback-all-tags">Khôi phục toàn bộ tag đã lưu</button>
+          </div>
+        </section>
+      </div>
 
-      <section class="card" aria-labelledby="tags-settings-title">
-        <div class="section-head">
-          <h2 id="tags-settings-title">Ghi tag &amp; hoàn tác</h2>
-        </div>
-        <p class="wt-description">Ứng dụng sao lưu tag gốc vào SQLite trước khi ghi nhãn chất lượng hoặc ReplayGain. Nút dưới đây khôi phục metadata gốc cho toàn bộ tệp đã ghi tag.</p>
-        <div class="row">
-          <button type="button" class="wt-button" data-action="rollback-all-tags">Khôi phục toàn bộ tag đã lưu</button>
-        </div>
-      </section>
+      <div class="settings-column">
+        <section class="card" aria-labelledby="features-settings-title">
+          <div class="section-head">
+            <h2 id="recognition-settings-title">Tính năng &amp; nhận diện</h2>
+            <span class="badge tone-${recStatusTone}">${recStatusLabel}</span>
+          </div>
+          <p class="wt-description">Chromaprint được bật sẵn: tự lập chỉ mục thư viện, tự nhận diện khi mở bài thiếu metadata và có nút nhận diện ngay trong Sắp xếp. Khi bật AcoustID, chỉ vân tay và thời lượng được gửi đi — không gửi nội dung âm thanh.</p>
+          ${rec && !rec.fpcalc_available ? '<div class="notice danger"><span>Chưa tìm thấy fpcalc (Chromaprint) trên máy chạy. Bản Docker/Windows đã có sẵn; bản source cần cài Chromaprint (ví dụ gói <span class="mono">chromaprint</span> trên NixOS hoặc <span class="mono">libchromaprint-tools</span> trên Debian/Ubuntu).</span></div>' : ''}
+          <div class="toggle-list" role="group" aria-label="Cài đặt nhận diện Chromaprint">
+            <label class="toggle-row" for="rec-enabled">
+              <span class="toggle-copy"><strong>Bật nhận diện bài hát (Chromaprint)</strong><span class="wt-meta">Dùng trong Sửa metadata và trực tiếp trong view Sắp xếp.</span></span>
+              <input id="rec-enabled" class="toggle-switch" type="checkbox" role="switch" ${recEnabled ? 'checked' : ''} ${!rec ? 'disabled' : ''}>
+            </label>
+            <label class="toggle-row" for="rec-auto-index">
+              <span class="toggle-copy"><strong>Tự động lập chỉ mục thư viện</strong><span class="wt-meta">Chạy nền khi khởi động và cập nhật tăng dần, không cần bấm thủ công.</span></span>
+              <input id="rec-auto-index" class="toggle-switch" type="checkbox" role="switch" ${rec && rec.auto_index ? 'checked' : ''} ${!rec || !recEnabled ? 'disabled' : ''}>
+            </label>
+            <label class="toggle-row" for="rec-auto-recognize">
+              <span class="toggle-copy"><strong>Tự động nhận diện khi thiếu metadata</strong><span class="wt-meta">Tự chạy khi mở Sửa metadata của bài thiếu tên hoặc nghệ sĩ.</span></span>
+              <input id="rec-auto-recognize" class="toggle-switch" type="checkbox" role="switch" ${rec && rec.auto_recognize ? 'checked' : ''} ${!rec || !recEnabled ? 'disabled' : ''}>
+            </label>
+            <label class="toggle-row" for="rec-online">
+              <span class="toggle-copy"><strong>Tra AcoustID trực tuyến</strong><span class="wt-meta">Chỉ gọi khi không khớp mạnh trong thư viện. ${rec && rec.online_configured ? 'Đã có client key.' : 'Chưa có client key — vẫn dùng chỉ mục nội bộ bình thường.'}</span></span>
+              <input id="rec-online" class="toggle-switch" type="checkbox" role="switch" ${rec && rec.online_lookup ? 'checked' : ''} ${!rec || !recEnabled ? 'disabled' : ''}>
+            </label>
+          </div>
+          ${recIndex.error ? `<div class="notice danger"><span>${esc(recIndex.error)}</span></div>` : ''}
+          ${recMsg ? `<div class="notice ${recMsg.tone || 'info'}"><span>${esc(recMsg.text || recMsg)}</span></div>` : ''}
+          <div class="recognition-summary">
+            <div class="row-between">
+              <span class="wt-meta">Chỉ mục: ${rec ? `${rec.indexed_count || 0} bài${indexRunning ? ` · đang lập chỉ mục ${recIndex.processed || 0}/${recIndex.total || 0}` : ''}` : 'Đang tải…'}</span>
+              <div class="row">
+                <button type="button" class="wt-button wt-small" data-action="recognition-index" ${!rec || !fpcalcOk || !recEnabled || indexRunning ? 'disabled' : ''}>
+                  ${indexRunning ? '<span class="wt-spinner" aria-hidden="true"></span>Đang lập chỉ mục…' : (rec && rec.indexed_count ? 'Cập nhật chỉ mục' : 'Lập chỉ mục thư viện')}
+                </button>
+                <button type="button" class="wt-button wt-small" data-action="refresh-recognition">Làm mới</button>
+              </div>
+            </div>
+            ${indexRunning ? `<div class="progress" role="progressbar" aria-label="Tiến độ lập chỉ mục nhận diện" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${indexPct}"><span style="width:${indexPct}%"></span></div>` : ''}
+            <span class="wt-meta">Lần lập chỉ mục gần nhất: ${esc(fmtDateTime(rec && rec.last_indexed_at))}</span>
+          </div>
+          <details class="drawer-details">
+            <summary>AcoustID client key (tùy chọn)</summary>
+            <div class="drawer-details-body stack-sm">
+              <label class="field"><span>Client key</span>
+                <input id="settings-acoustid-key" type="text" value="${esc(state.recognitionKeyDraft || '')}" placeholder="${rec && rec.online_configured ? (rec.client_key_source === 'env' ? 'Đang dùng ACOUSTID_CLIENT_KEY từ môi trường' : 'Đã lưu — nhập key mới để thay') : 'Dán client key từ acoustid.org/new-application'}" autocomplete="off" spellcheck="false">
+                <span class="field-help">Tạo key miễn phí tại <a href="https://acoustid.org/new-application" target="_blank" rel="noopener">acoustid.org/new-application</a>. Cũng có thể đặt biến môi trường <span class="mono">ACOUSTID_CLIENT_KEY</span>.</span>
+              </label>
+              <div class="row">
+                <button type="button" class="wt-button wt-small wt-primary" data-action="save-acoustid">Lưu key</button>
+                <button type="button" class="wt-button wt-small" data-action="clear-acoustid" ${rec && rec.client_key_saved ? '' : 'disabled'}>Xóa key đã lưu</button>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <section class="card" aria-labelledby="playlists-settings-title">
+          <div class="section-head">
+            <h2 id="playlists-settings-title">Smart Playlist</h2>
+            <button type="button" class="wt-button wt-small" data-action="refresh-playlists">Làm mới</button>
+          </div>
+          <p class="wt-description">Tạo tệp .nsp trong thư mục nhạc để Navidrome lọc theo chất lượng đã ghi tag. Đây chỉ là bộ lọc theo tag, không xác minh nguồn master.</p>
+          ${state.playlistsError ? `<div class="notice danger"><span>${esc(state.playlistsError)}</span></div>` : ''}
+          ${playlists === null ? '<div class="empty-state"><span class="wt-spinner" aria-hidden="true"></span><p>Đang tải danh sách playlist…</p></div>'
+            : !playlists.length ? '<div class="empty-state"><p>Chưa có mẫu smart playlist.</p></div>'
+              : `<div class="playlist-list">${playlists.map((pl) => `
+                  <div class="playlist-row">
+                    <div><strong>${esc(pl.name)}</strong><p>${esc(pl.description || '')} · <span class="mono">${esc(pl.filename)}</span></p></div>
+                    <button type="button" class="wt-button wt-small" data-action="install-playlist" data-file="${esc(pl.filename)}" ${pl.installed ? 'disabled' : ''}>${pl.installed ? 'Đã cài' : 'Cài đặt'}</button>
+                  </div>`).join('')}</div>`}
+        </section>
+      </div>
     </div>`;
 }
 
@@ -1468,6 +1739,7 @@ function openTrack(path) {
   state.metadataRecognizing = false;
   state.metadataRecognitionError = null;
   state.metadataRecognitionMeta = null;
+  state.metadataAutoTried = false;
   const shell = $('#app-shell');
   if (shell) shell.classList.add('drawer-open');
   $('#track-drawer').hidden = false;
@@ -1513,6 +1785,7 @@ function closeDrawer() {
   state.metadataRecognizing = false;
   state.metadataRecognitionError = null;
   state.metadataRecognitionMeta = null;
+  state.metadataAutoTried = false;
   const shell = $('#app-shell');
   if (shell) shell.classList.remove('drawer-open');
   if (restoreFocus && state.lastFocusEl && document.contains(state.lastFocusEl)) {
@@ -1661,6 +1934,17 @@ function renderRecognitionResults() {
   return html;
 }
 
+function candidateFields(candidate) {
+  const fields = {};
+  for (const field of ['title', 'artist', 'albumartist', 'album', 'track', 'disc', 'year', 'genre', 'composer']) {
+    const value = candidate && candidate[field] != null ? String(candidate[field]).trim() : '';
+    if (value) fields[field] = value;
+  }
+  if (!fields.title && !fields.artist) return null;
+  if (!fields.albumartist && fields.artist) fields.albumartist = fields.artist;
+  return fields;
+}
+
 function applyRecognitionCandidate(index) {
   const candidate = (state.metadataCandidates || [])[Number(index)];
   if (!candidate || !state.metadataDraft) return;
@@ -1670,6 +1954,17 @@ function applyRecognitionCandidate(index) {
   if (!state.metadataDraft.albumartist && candidate.artist) state.metadataDraft.albumartist = candidate.artist;
   renderDrawerBody();
   toast('Đã điền metadata từ kết quả nhận diện — kiểm tra rồi bấm Lưu metadata.', 'ok');
+}
+
+async function maybeAutoRecognize() {
+  if (!state.metadataEditing || state.metadataRecognizing || state.metadataAutoTried) return;
+  const rec = state.recognition || {};
+  if (rec.enabled === false || rec.auto_recognize === false) return;
+  if (rec.fpcalc_available === false && rec.online_configured !== true) return;
+  const fields = state.metadataDraft || {};
+  if (fields.title && fields.artist) return;
+  state.metadataAutoTried = true;
+  await recognizeTrack();
 }
 
 async function recognizeTrack() {
@@ -1748,18 +2043,20 @@ function renderMetadataEditor(container) {
         </div>
         ${cancel}
       </div>
-      <div class="recognize-box">
+      ${state.recognition && state.recognition.enabled === false
+        ? `<div class="recognize-box"><div><strong>Nhận diện từ âm thanh</strong><p class="wt-meta">Đang tắt trong Cài đặt → Tính năng &amp; nhận diện.</p></div></div>`
+        : `<div class="recognize-box">
         <div class="row-between">
           <div>
             <strong>Nhận diện từ âm thanh</strong>
-            <p class="wt-meta">Dùng vân tay Chromaprint để tìm bài hát khi metadata trống${state.recognition && state.recognition.online_configured ? ' (có tra AcoustID)' : ''}.</p>
+            <p class="wt-meta">${state.metadataAutoTried && !state.metadataRecognizing && state.metadataCandidates ? 'Tự động kiểm tra Chromaprint khi thiếu metadata' : 'Dùng vân tay Chromaprint để tìm bài hát khi metadata trống'}${state.recognition && state.recognition.online_configured && state.recognition.online_lookup !== false ? ' (có tra AcoustID)' : ''}.</p>
           </div>
           <button type="button" class="wt-button wt-small" data-action="recognize-track" ${state.metadataRecognizing ? 'disabled' : ''}>
-            ${state.metadataRecognizing ? '<span class="wt-spinner" aria-hidden="true"></span>Đang nhận diện…' : 'Nhận diện bài hát'}
+            ${state.metadataRecognizing ? '<span class="wt-spinner" aria-hidden="true"></span>Đang nhận diện…' : (state.metadataCandidates !== null ? 'Nhận diện lại' : 'Nhận diện bài hát')}
           </button>
         </div>
         ${renderRecognitionResults()}
-      </div>
+      </div>`}
       <label class="field"><span>Tên bài hát</span>
         <input id="meta-title" data-meta-field="title" type="text" value="${value('title')}" placeholder="${esc(titlePlaceholder)}" ${disabled ? 'disabled' : ''}>
       </label>
@@ -1819,6 +2116,7 @@ async function openMetadataEditor() {
   state.metadataRecognizing = false;
   state.metadataRecognitionError = null;
   state.metadataRecognitionMeta = null;
+  state.metadataAutoTried = false;
   if (state.drawerTab !== 'overview') state.drawerTab = 'overview';
   renderDrawerBody();
   try {
@@ -1834,6 +2132,9 @@ async function openMetadataEditor() {
       state.metadataLoading = false;
       renderDrawerBody();
     }
+  }
+  if (state.trackPath === path && state.metadataEditing && state.metadataData) {
+    await maybeAutoRecognize();
   }
 }
 
@@ -2143,6 +2444,7 @@ async function runAction(action, el, event) {
         state.metadataRecognizing = false;
         state.metadataRecognitionError = null;
         state.metadataRecognitionMeta = null;
+        state.metadataAutoTried = false;
       }
       renderDrawerBody();
       return;
@@ -2211,6 +2513,7 @@ async function runAction(action, el, event) {
       state.metadataRecognizing = false;
       state.metadataRecognitionError = null;
       state.metadataRecognitionMeta = null;
+      state.metadataAutoTried = false;
       renderDrawerBody();
       return;
     case 'analyze-track': {
@@ -2316,6 +2619,25 @@ async function runAction(action, el, event) {
       } catch (e) { toast(e.message, 'danger'); }
       return;
     }
+    case 'organize-recognize':
+      await recognizeOrganizeItem(el.dataset.path);
+      return;
+    case 'organize-recognition-close':
+      state.organizeRecognition = null;
+      renderOrganizeGroups();
+      return;
+    case 'organize-apply-recognition':
+      await applyOrganizeRecognition(el.dataset.path, el.dataset.index);
+      return;
+    case 'organize-recognize-batch':
+      await organizeBatchMissing();
+      return;
+    case 'organize-batch-cancel':
+      if (state.organizeBatch) {
+        state.organizeBatch.cancel = true;
+        renderOrganizeBatchStatus();
+      }
+      return;
     case 'organize-apply': {
       const plan = state.organizePlan;
       if (!plan) return;
@@ -2560,6 +2882,10 @@ function bindEvents() {
     const id = event.target.id;
     if (id === 'quality-mode') state.qualityMode = event.target.value;
     else if (id === 'quality-concurrency') state.qualityConcurrency = event.target.value;
+    else if (id === 'rec-enabled') updateRecognitionSetting('enabled', event.target.checked);
+    else if (id === 'rec-auto-index') updateRecognitionSetting('auto_index', event.target.checked);
+    else if (id === 'rec-auto-recognize') updateRecognitionSetting('auto_recognize', event.target.checked);
+    else if (id === 'rec-online') updateRecognitionSetting('online_lookup', event.target.checked);
   });
 
   document.addEventListener('submit', async (event) => {
@@ -2573,6 +2899,9 @@ function bindEvents() {
     if (state.organizeBusy) return;
     state.organizeBusy = true;
     state.organizeMessage = null;
+    state.organizeRecognizingPath = null;
+    state.organizeRecognition = null;
+    state.organizeBatch = null;
     renderOrganizeView();
     try {
       const folder = state.organizeFolder.trim();

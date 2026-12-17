@@ -210,6 +210,7 @@ def test_recognition_config_validation_and_api(tmp_path, monkeypatch):
     (vault / 'unknown.flac').write_bytes(b'not-real-audio')
     monkeypatch.setenv('HIRES_VAULT_DIR', str(vault))
     monkeypatch.setenv('AUDIO_TOOLS_CACHE_DIR', str(tmp_path / 'cache'))
+    monkeypatch.setenv('AUDIO_TOOLS_AUTO_INDEX', '0')
     monkeypatch.delenv('ACOUSTID_CLIENT_KEY', raising=False)
     sys.modules.pop('app', None)
     import app as app_module
@@ -257,3 +258,87 @@ def test_recognition_config_env_key_precedence(tmp_path, monkeypatch):
     assert config['client_key_hint'] == '9999'
     with pytest.raises(ValueError):
         recognizer.write_recognition_config(tmp_path, 'x')
+
+
+def test_recognition_defaults_and_toggle_api(tmp_path, monkeypatch):
+    _install_fake_tools(monkeypatch)
+    vault = tmp_path / 'vault'
+    vault.mkdir()
+    (vault / 'unknown.flac').write_bytes(b'not-real-audio')
+    monkeypatch.setenv('HIRES_VAULT_DIR', str(vault))
+    monkeypatch.setenv('AUDIO_TOOLS_CACHE_DIR', str(tmp_path / 'cache'))
+    monkeypatch.setenv('AUDIO_TOOLS_AUTO_INDEX', '0')
+    monkeypatch.delenv('ACOUSTID_CLIENT_KEY', raising=False)
+    sys.modules.pop('app', None)
+    import app as app_module
+    from fastapi.testclient import TestClient
+
+    defaults = recognizer.read_recognition_config(tmp_path / 'fresh-cache')
+    assert defaults['enabled'] is True
+    assert defaults['auto_index'] is True
+    assert defaults['online_lookup'] is True
+    assert defaults['auto_recognize'] is True
+
+    with TestClient(app_module.app) as client:
+        status = client.get('/api/recognize/status').json()
+        assert status['enabled'] is True
+        assert status['auto_index'] is True
+        assert status['online_lookup'] is True
+        assert status['auto_recognize'] is True
+
+        disabled = client.post('/api/recognize/config', json={'enabled': False})
+        assert disabled.status_code == 200
+        assert disabled.json()['enabled'] is False
+        assert disabled.json()['client_key_saved'] is False
+        off = client.post('/api/recognize', json={'filepath': 'unknown.flac', 'online': False})
+        assert off.status_code == 400
+        assert 'đang tắt' in off.json()['detail']
+
+        updated = client.post('/api/recognize/config', json={
+            'enabled': True, 'auto_index': False, 'online_lookup': False, 'auto_recognize': False,
+        })
+        assert updated.status_code == 200
+        body = updated.json()
+        assert body['enabled'] is True
+        assert body['auto_index'] is False
+        assert body['online_lookup'] is False
+        assert body['auto_recognize'] is False
+        # Saving a key does not reset feature toggles.
+        saved = client.post('/api/recognize/config', json={'client_key': 'savedkey1'}).json()
+        assert saved['client_key_saved'] is True
+        assert saved['auto_index'] is False
+        assert saved['online_lookup'] is False
+        # Deleting the key also keeps feature toggles.
+        cleared = client.delete('/api/recognize/config').json()
+        assert cleared['online_configured'] is False
+        assert cleared['enabled'] is True
+        assert cleared['auto_recognize'] is False
+
+
+def test_auto_index_runs_by_default_and_respects_toggle(tmp_path, monkeypatch):
+    _install_fake_tools(monkeypatch)
+    monkeypatch.delenv('ACOUSTID_CLIENT_KEY', raising=False)
+    vault = tmp_path / 'vault'
+    known = vault / 'known.flac'
+    _tone(known)
+    write_metadata(known, {'title': 'Known', 'artist': 'Artist'})
+    cache = tmp_path / 'cache'
+    service = recognizer.RecognitionService(vault, cache)
+    service.auto_index_if_enabled()
+    status = _wait_index(service)
+    assert status['indexed_count'] == 1
+    assert status['last_indexed_at'] is not None
+
+    # Turning auto_index off prevents automatic runs on the next start.
+    recognizer.update_recognition_config(cache, auto_index=False)
+    second = recognizer.RecognitionService(vault, cache)
+    status = second.auto_index_if_enabled()
+    assert status['auto_index'] is False
+    assert status['index']['running'] is False
+
+    # Turning recognition off also blocks automatic indexing.
+    recognizer.update_recognition_config(cache, enabled=False, auto_index=True)
+    third = recognizer.RecognitionService(vault, cache)
+    status = third.auto_index_if_enabled()
+    assert status['enabled'] is False
+    assert status['index']['running'] is False
