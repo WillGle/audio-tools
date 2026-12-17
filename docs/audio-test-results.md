@@ -78,7 +78,7 @@ Memory remains bounded for these inputs because PCM is streamed. This is not a l
 
 The new UI was checked in headless Chromium with Playwright at desktop and mobile sizes during development:
 
-- views tested: quality dashboard, library albums, album focus view, track drawer (overview/quality/advanced), organizer preview, settings
+- views tested: quality dashboard, library albums, album focus view, track panel (overview/quality/spectrum), spectrogram popup, organizer preview, settings
 - widths tested: 320, 390, 768, 1050, 1440 px
 - light and dark themes
 - no page-level horizontal overflow at tested widths

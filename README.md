@@ -6,7 +6,7 @@ Main features:
 
 - **Practical quality checks**: detect suspected upscaled Hi-Res files, bit-depth padding, lossy containers, corrupt files, and files that need review. Results include spectral evidence, an estimated source sample rate, a score, coverage, and a spectrogram.
 - **Album-centric organizer**: group albums by `ALBUMARTIST` and move them to `AlbumArtist/Album/Track - Title`. A collaboration album is not split into per-artist folders. If `ALBUMARTIST` is missing and tracks have different artists, the album goes under `Various Artists`.
-- **Focused UI**: a compact top bar centers on the two main workspaces (`Kiểm tra`, `Sắp xếp`), with Library and Settings as utilities. Opening an album hides the top bar for a focus view. Opening a track shows a detail drawer with metadata, quality evidence, spectrogram, playback, tagging, and advanced diagnostics.
+- **Focused UI**: a compact top bar centers on the two main workspaces (`Kiểm tra`, `Sắp xếp`), with Library and Settings as utilities. Opening an album hides the top bar for a focus view. Opening a track shows a non-modal side panel with metadata, quality evidence, a separate spectrum tab with popup viewer, playback, and tagging.
 - **UI3 design system**: neutral light/dark tokens with one blue action accent; colors, spacing, type sizes, radii, and elevation come from `static/tokens.css`. The OpenBranch green theme is not used.
 - **Existing features kept**: background scans with progress, cancel, and JSON/JSONL/CSV export; quality tags and ReplayGain tags when `rsgain` is installed; tag backup and rollback; duplicate review and archive; Chromaprint fingerprints; Navidrome/Subsonic connection and rescan requests.
 

@@ -60,7 +60,7 @@ The frontend keeps a small in-memory state object. The top bar has two primary w
 - `library` (secondary utility): album grid or duplicate panel. Selecting an album switches to a focus view and hides the top bar.
 - `settings` (secondary utility): vault info, Navidrome form, smart playlists, tag rollback, theme toggle.
 
-The track panel is a non-modal side panel with three tabs: overview, quality, and advanced; the main view remains interactive while it is open. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, `/api/tag/*`, and `/api/audiophile/audit` on demand.
+The track panel is a non-modal side panel with three tabs: overview, quality, and spectrum; the main view remains interactive while it is open. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, and `/api/tag/*` on demand. The spectrum tab opens a larger popup lightbox without leaving the app. The optional `/api/audiophile/audit` endpoint remains available for API callers even though the panel no longer shows an on-demand diagnostics section.
 
 Browser history stores the opened album ID in `history.state` and `#album=<id>` so the back button returns to the library view.
 

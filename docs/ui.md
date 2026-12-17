@@ -74,9 +74,11 @@ The track panel is a non-modal right-side panel opened from quality table rows, 
 - secondary actions: write quality tag, measure and write ReplayGain
 - separate quiet destructive section: restore original tag
 - tabs:
-  - **Tổng quan**: verdict summary, evidence list, file metadata
-  - **Chất lượng**: score, coverage, conclusion confidence and score confidence, measured band, estimated source rate, rule-by-rule status, warnings, spectrogram
-  - **Nâng cao**: loudness, true peak, LRA, DR estimate, bit usage, and on-demand advanced audit (ReplayGain, gapless, fingerprint, DSD)
+  - **Tổng quan**: compact verdict summary and file metadata
+  - **Chất lượng**: verdict evidence, score, coverage, confidences, measured parameters, warnings, rule-by-rule status, and a collapsed technical block (LUFS, true peak, LRA, DR, crest factor, bit usage)
+  - **Phổ tần**: spectrogram thumbnail and an **Mở popup** button; clicking the image or button opens a centered popup dialog with zoom toggle, Escape-to-close, backdrop-to-close, focus return, and body scroll lock
+
+The spectrum popup is a modal `role="dialog"` / `aria-modal="true"` surface on top of the non-modal side panel; Escape closes the popup first, then the panel. The low-value on-demand advanced diagnostics section was removed from the panel; its backend endpoint remains available for API callers.
 
 The panel stays open when switching workspaces or opening albums. On viewports at least 1280 px wide, the panel is docked beside the app shell: content reserves its width instead of being covered. Narrower viewports overlay the panel without a backdrop or dimming, so the visible main view remains clickable. There is no focus trap; Tab moves freely between the panel and the main view. Escape closes the panel unless focus is inside a text field, and focus returns to the opening control only when focus was inside the panel.
 
@@ -96,6 +98,7 @@ The panel stays open when switching workspaces or opening albums. On viewports a
 - Active navigation sets `aria-current="page"`.
 - Filter chips use `aria-pressed`; tabs use `role="tablist"`, `role="tab"`, and `aria-selected`.
 - The track panel is an `<aside>` landmark labelled with `aria-labelledby`, not a modal dialog.
+- The spectrogram popup uses `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, a focus trap between its controls, and returns focus to the trigger on close.
 - Track rows are reachable by keyboard with Enter/Space.
 - `prefers-reduced-motion` disables spinner and progress transitions.
 
