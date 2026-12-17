@@ -50,6 +50,8 @@ On NixOS:
 nix-shell -p ffmpeg flac chromaprint rsgain --run './start.sh'
 ```
 
+`start.sh` also prepends `/run/current-system/sw/share/nix-ld/lib` to `LD_LIBRARY_PATH` when that NixOS shim exists, so NumPy can load `libstdc++.so.6` and `libz.so.1` without setting the variable manually.
+
 ## Run locally
 
 ```bash
