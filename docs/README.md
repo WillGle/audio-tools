@@ -1,0 +1,14 @@
+# Documentation
+
+All documentation for Audio Tools 2.x is in plain English. The product UI itself is in Vietnamese.
+
+- [Architecture](architecture.md): backend modules, frontend files, storage, and main APIs.
+- [Library and organizer](library-and-organizer.md): album grouping, destination layout, preview, apply, and rollback.
+- [Scoring methodology](audio-scoring-methodology.md): measurements, score rules, verdict groups, and limits.
+- [Detectors and dependencies](audio-detectors.md): tools used, licenses, and optional detectors.
+- [Test results](audio-test-results.md): automated tests, synthetic fixtures, measured examples, UI checks, and limitations.
+- [UI and UI3 rules](ui.md): navigation, focus view, drawers, UI3 tokens, accessibility, and responsive layout.
+- [Deployment](deployment.md): Docker Compose, systemd, reverse proxy, and Navidrome pairing.
+- [CI and image builds](ci.md): GitHub Actions workflows, checks, GHCR tags, and local commands.
+
+Generated example outputs from the current scoring engine are in [`examples/`](examples/).

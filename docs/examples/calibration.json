@@ -10,8 +10,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.4254
+      "upstream_flaccheck": null,
+      "runtime_seconds": 0.9172
     },
     {
       "fixture": "mono",
@@ -22,8 +22,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.3144
+      "upstream_flaccheck": null,
+      "runtime_seconds": 0.9752
     },
     {
       "fixture": "opposite_channels",
@@ -34,8 +34,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.3103
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.089
     },
     {
       "fixture": "silence",
@@ -46,8 +46,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.2908
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.0838
     },
     {
       "fixture": "low_level",
@@ -58,8 +58,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.4881
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.1667
     },
     {
       "fixture": "clipped",
@@ -70,8 +70,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.5141
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.2159
     },
     {
       "fixture": "dc_offset",
@@ -82,8 +82,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.4851
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.1539
     },
     {
       "fixture": "padded_24",
@@ -94,8 +94,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": true,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.2983
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.1788
     },
     {
       "fixture": "dithered_24",
@@ -106,32 +106,32 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.471
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.1947
     },
     {
       "fixture": "upsampled_96000",
       "label": "upsampled",
-      "score": null,
-      "coverage": 0.55,
+      "score": 76.0,
+      "coverage": 0.75,
       "critical": false,
       "lossy_status": "REVIEW",
-      "sample_rate_status": "REVIEW",
+      "sample_rate_status": "SUSPECT",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.595
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.2483
     },
     {
       "fixture": "upsampled_192000",
       "label": "upsampled",
-      "score": null,
-      "coverage": 0.55,
+      "score": 76.0,
+      "coverage": 0.75,
       "critical": false,
       "lossy_status": "REVIEW",
-      "sample_rate_status": "REVIEW",
+      "sample_rate_status": "SUSPECT",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 2.0478
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.4484
     },
     {
       "fixture": "valid_hires",
@@ -139,11 +139,11 @@
       "score": null,
       "coverage": 0.55,
       "critical": false,
-      "lossy_status": "REVIEW",
+      "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "INCONCLUSIVE",
       "padding": false,
-      "upstream_flaccheck": "SUSPICIOUS",
-      "runtime_seconds": 1.5586
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.2587
     },
     {
       "fixture": "bandlimited",
@@ -154,8 +154,8 @@
       "lossy_status": "REVIEW",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "TRANSCODED",
-      "runtime_seconds": 1.4688
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.1244
     },
     {
       "fixture": "legitimate_lowpass",
@@ -166,8 +166,8 @@
       "lossy_status": "REVIEW",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "TRANSCODED",
-      "runtime_seconds": 1.401
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.0989
     },
     {
       "fixture": "mp3_128k",
@@ -178,8 +178,8 @@
       "lossy_status": "REVIEW",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "TRANSCODED",
-      "runtime_seconds": 1.4706
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.1287
     },
     {
       "fixture": "mp3_320k",
@@ -190,8 +190,8 @@
       "lossy_status": "REVIEW",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "TRANSCODED",
-      "runtime_seconds": 1.5571
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.1639
     },
     {
       "fixture": "aac_192k",
@@ -202,8 +202,8 @@
       "lossy_status": "REVIEW",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "TRANSCODED",
-      "runtime_seconds": 1.4529
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.2271
     },
     {
       "fixture": "mixed_source",
@@ -214,8 +214,8 @@
       "lossy_status": "REVIEW",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.5682
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.2152
     },
     {
       "fixture": "truncated",
@@ -226,8 +226,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.3316
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.1298
     },
     {
       "fixture": "missing_md5",
@@ -238,8 +238,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.4662
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.3202
     },
     {
       "fixture": "valid_alac",
@@ -250,8 +250,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.3294
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.2998
     },
     {
       "fixture": "float",
@@ -262,8 +262,8 @@
       "lossy_status": "INCONCLUSIVE",
       "sample_rate_status": "NOT_APPLICABLE",
       "padding": false,
-      "upstream_flaccheck": "GENUINE",
-      "runtime_seconds": 1.3843
+      "upstream_flaccheck": null,
+      "runtime_seconds": 1.2875
     }
   ],
   "automatic_transcode": {
@@ -279,19 +279,19 @@
   },
   "review_screening": {
     "true_positives": 4,
-    "false_positives": 3,
+    "false_positives": 2,
     "negative_controls": 9,
     "positives": 4,
-    "precision": 0.5714285714285714,
+    "precision": 0.6666666666666666,
     "recall": 1.0
   },
   "upstream_flaccheck_raw": {
-    "true_positives": 3,
-    "false_positives": 3,
-    "false_negatives": 1,
-    "precision": 0.5,
-    "recall": 0.75
+    "true_positives": 0,
+    "false_positives": 0,
+    "false_negatives": 4,
+    "precision": null,
+    "recall": 0.0
   },
-  "peak_rss_mb_process": 111.78,
-  "peak_rss_mb_largest_child": 111.78
+  "peak_rss_mb_process": 101.56,
+  "peak_rss_mb_largest_child": 101.56
 }

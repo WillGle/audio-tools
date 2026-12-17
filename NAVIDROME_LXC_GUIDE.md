@@ -1,127 +1,96 @@
-# HƯỚNG DẪN TÍCH HỢP HI-RES VAULT COMPANION VÀO NAVIDROME (LXC)
+# Pairing Audio Tools with Navidrome (LXC and homelab)
 
-Tài liệu này hướng dẫn cách kết nối và vận hành **Hi-Res Vault Companion** song song với máy chủ nghe nhạc **Navidrome** đang chạy trong LXC Container trên Proxmox / Home Server.
+Audio Tools is a companion service for Navidrome or any Subsonic-compatible server. It checks file quality, organizes albums, and writes quality tags. It does not replace the streaming server.
 
----
+## How the two services connect
 
-## 1. Cơ Chế Hoạt Động & Tích Hợp Kỹ Thuật
+```text
+Browser
+  ├── Navidrome (port 4533): browse, playlists, streaming
+  └── Audio Tools (port 5050): quality checks, album organizer, tagging
+              │
+              ├── reads and writes metadata in the shared music directory
+              └── calls the Navidrome Subsonic API (ping, scan, smart playlists)
 
-```
-[Người Dùng] 
-     │
-     ├──► Web UI Navidrome (Port 4533): Nghe nhạc, xem Playlist, Stream
-     │          ▲
-     │          │ (Subsonic API: Ping, Trigger Scan, Đọc Tag Comment)
-     │          ▼
-     └──► Web UI Hi-Res Companion (Port 5050): Kiểm tra Fake Hi-Res, Spectrogram, Phân Loại
-                │
-                ▼ (Đọc & Ghi Tag Âm Thanh)
-      [Kho Nhạc Chung: /mnt/vault/GleVault/Hires]
+Shared music directory: for example /srv/music or /mnt/vault/GleVault/Hires
 ```
 
-### Hai trục tích hợp chính:
-1. **Trục Dữ Liệu (Metadata Tagging)**:
-   - App phân tích dải tần số thực tế bằng FFT.
-   - Ghi trực tiếp tag chuẩn vào file âm thanh:
-     - `COMMENT = "[True Hi-Res 24bit/96kHz - Verified]"`
-     - `COMMENT = "[Fake Hi-Res - Upsampled from CD 44.1k]"`
-     - `COMMENT = "[Studio Master 24bit - Verified]"`
-   - Navidrome tự động đọc trường `Comment` này vào cơ sở dữ liệu `navidrome.db`.
-2. **Trục Điều Khiển (Subsonic REST API)**:
-   - Sau khi bạn phân loại, đổi tên hoặc gắn tag mới, App sẽ tự động gọi API Subsonic `/rest/startScan.view` của Navidrome.
-   - Navidrome tự động cập nhật thư viện ngay lập tức mà bạn không cần phải vào giao diện Navidrome bấm quét lại.
+- Both services must see the same music library. The mounted path can be different in each container or LXC.
+- Audio Tools sends one rescan request to Navidrome after a successful organize, tag, or duplicate-archive action. A Navidrome connection failure does not undo local changes.
+- The track drawer has a local preview player. Normal listening stays in Navidrome.
 
----
+## Option 1: Docker Compose
 
-## 2. Cách Tạo Smart Playlist Phân Loại Nhạc Trong Navidrome
+Use [`docker-compose.yml`](docker-compose.yml):
 
-Sau khi App đã gắn tag chất lượng cho kho nhạc, bạn có thể tạo các danh sách phát thông minh (Smart Playlist) cực kỳ tiện lợi ngay trong Navidrome:
-
-### 1. Danh sách phát "💎 Nhạc Hi-Res Thật (True Hi-Res)":
-- Tạo tệp `True_HiRes.nsp` đặt vào thư mục nhạc hoặc tạo trên Web UI Navidrome:
-```json
-{
-  "all": [
-    {"comment": {"contains": "[True Hi-Res]"}}
-  ],
-  "sort": "artist",
-  "order": "asc"
-}
+```bash
+MUSIC_DIR=/srv/music docker compose up -d --build
 ```
 
-### 2. Danh sách phát "⚠️ Nhạc Fake Hi-Res Cần Tránh":
-```json
-{
-  "all": [
-    {"comment": {"contains": "[Fake Hi-Res]"}}
-  ],
-  "sort": "artist",
-  "order": "asc"
-}
-```
+This starts both `audio-tools` (port 5050) and `navidrome` (port 4533) with the same `MUSIC_DIR` mounted at `/music`. If you already run Navidrome separately, remove the `navidrome` service and the `depends_on` entry, then point Audio Tools at your existing server URL.
 
-### 3. Danh sách phát "🎙️ Studio Master 24-Bit":
-```json
-{
-  "all": [
-    {"comment": {"contains": "[Studio Master]"}}
-  ],
-  "sort": "artist",
-  "order": "asc"
-}
-```
+## Option 2: systemd inside an LXC
 
----
+Example setup: source at `/opt/audio-tools`, music at `/srv/music`.
 
-## 3. Cách Triển Khai Chạy Tự Động Trong LXC Navidrome
+Create `/etc/systemd/system/audio-tools.service`:
 
-### Cách 1: Chạy Dưới Dạng Systemd Service Trong LXC (Khuyên dùng)
-Nếu thư mục nhạc `/mnt/vault/GleVault/Hires` đã được bind-mount vào LXC container (ví dụ tại `/music`):
-
-1. Tạo file service `/etc/systemd/system/hires-vault.service` bên trong LXC container:
 ```ini
 [Unit]
-Description=Hi-Res Vault Companion for Navidrome
-After=network.target navidrome.service
+Description=Audio Tools for Navidrome
+After=network-online.target navidrome.service
+Wants=network-online.target
 
 [Service]
 Type=simple
-User=root
-WorkingDirectory=/music/tools
-ExecStart=/usr/bin/bash /music/tools/start.sh
+User=audio-tools
+Group=audio-tools
+WorkingDirectory=/opt/audio-tools
+EnvironmentFile=-/etc/audio-tools/env
+ExecStart=/usr/bin/env bash /opt/audio-tools/start.sh
 Restart=always
 RestartSec=5
-Environment=PORT=5050
-Environment=HOST=0.0.0.0
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-2. Bật và khởi động service:
+Create `/etc/audio-tools/env`:
+
 ```bash
-systemctl daemon-reload
-systemctl enable --now hires-vault.service
+HIRES_VAULT_DIR=/srv/music
+AUDIO_TOOLS_CACHE_DIR=/var/lib/audio-tools/cache
+HOST=0.0.0.0
+PORT=5050
 ```
 
-3. Truy cập Web Dashboard tại: `http://<IP-LXC>:5050`.
+Enable the service:
 
----
-
-### Cách 2: Chạy Trực Tiếp Bằng Lệnh Khởi Động
-Tại thư mục chứa nhạc, bạn chỉ cần gõ:
 ```bash
-./tools/start.sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now audio-tools
 ```
-Hệ thống sẽ tự động dùng `uv run` tải các thư viện cần thiết (`fastapi`, `uvicorn`, `numpy`, `scipy`, `mutagen`) trong môi trường cách ly và mở cổng `5050`.
 
----
+Make sure the service user can read and write the music directory and the cache directory.
 
-## 4. Cấu Hình Kết Nối Trên Giao Diện Web App
+## Configure Navidrome in the UI
 
-1. Mở trình duyệt vào `http://localhost:5050` (hoặc `http://<IP-LXC>:5050`).
-2. Chuyển sang tab **"Tích Hợp Navidrome"**.
-3. Điền thông tin:
-   - **Navidrome URL**: Ví dụ `http://localhost:4533` (nếu chạy cùng container) hoặc `http://192.168.1.xxx:4533`.
-   - **Tài khoản & Mật khẩu**: Tài khoản quản trị Navidrome của bạn.
-4. Bấm **"Kiểm Tra Kết Nối (Ping)"**: Khi hiện đèn xanh `🟢 Đã kết nối`, hệ thống đã sẵn sàng điều khiển Navidrome!
+Open `http://<LXC-IP>:5050` and go to **Cài đặt** → **Navidrome / Subsonic**:
+
+- **Server URL**: `http://127.0.0.1:4533` if Navidrome runs in the same LXC, `http://navidrome:4533` on the same Compose network, or the Navidrome hostname/IP.
+- **Username / Password**: a Navidrome admin account.
+- Click **Kiểm tra kết nối**, then **Lưu kết nối**.
+
+The password is stored only on the server at `AUDIO_TOOLS_CACHE_DIR/navidrome.json` with mode `0600`. The API returns only `server_url`, `username`, `configured`, and `password_saved`.
+
+Use **Quét thư viện** to request a normal scan, tick **Quét đầy đủ** for a full scan, and use **Trạng thái quét** to check whether Navidrome is scanning.
+
+## Smart playlists
+
+The **Smart Playlist** section can install `.nsp` files into the music directory. They filter by the quality tags written by Audio Tools, such as `Hi-Res — phổ đạt`, `Nghi upscale / fake Hi-Res`, and `Fake Hi-Res — padding bit`. These playlists filter tags only. They do not prove source provenance.
+
+## Notes
+
+- Run one application worker. Cache data lives in `AUDIO_TOOLS_CACHE_DIR`. Back it up to keep tag backups, duplicate decisions, and rollback journals.
+- Audio Tools has no built-in authentication. Put it behind an authenticated reverse proxy if it is reachable from other machines.
+- A verdict of "Nghi upscale / fake Hi-Res" is based on clear spectral or bit-padding evidence and includes the measured evidence. It is a strong heuristic, not proof of recording history.

@@ -1,0 +1,108 @@
+# Architecture
+
+Audio Tools is a FastAPI backend that serves a vanilla HTML/CSS/JavaScript frontend. It runs as a single process and uses SQLite files in `AUDIO_TOOLS_CACHE_DIR`.
+
+## Runtime flow
+
+```text
+Browser
+  │  fetch /api/*
+  ▼
+app.py (FastAPI)
+  ├── core/library.py        library snapshot and album grouping
+  ├── core/organizer.py      album-centric rename/move plans
+  ├── core/audio_scoring/    measurements, score, verdicts, jobs, cache
+  ├── core/tagger.py         quality and ReplayGain tags with backups
+  ├── core/dedup.py          duplicate detection
+  ├── core/duplicate_review.py duplicate decisions and archive/restore journal
+  ├── core/navidrome.py      Subsonic API client and smart playlists
+  ├── core/audiophile_engine.py ReplayGain, gapless, DSD, album diagnostics
+  └── core/fingerprint.py    Chromaprint wrapper
+        │
+        ▼
+Shared music directory (HIRES_VAULT_DIR) and cache directory (AUDIO_TOOLS_CACHE_DIR)
+```
+
+## Backend modules
+
+| Path | Responsibility |
+| --- | --- |
+| `app.py` | FastAPI app, route handlers, library snapshot cache, organizer/duplicate/tag/Navidrome endpoints, static file server. |
+| `core/library.py` | Walks the music root with mutagen (no per-file ffprobe), builds tracks and albums, attaches current quality results. |
+| `core/organizer.py` | Reads metadata, resolves album artists, builds destination paths, validates formats, checks conflicts, supports filename edits. |
+| `core/vault_tiering.py` | Safe move/symlink helper with rollback journal used by the organizer and CLI. |
+| `core/audio_scoring/` | Read-only analysis engine, verdict classification, SQLite cache/job service, and `/api/scoring/*` router. |
+| `core/tagger.py` | MediaFile tag writing, SQLite tag backup, revert, and rollback-all. |
+| `core/dedup.py` | Byte, filename, and metadata duplicate scans with incremental cache. |
+| `core/duplicate_review.py` | Persistent keep/different-edition/ignore decisions and verified byte-duplicate archive/restore. |
+| `core/navidrome.py` | Subsonic ping, startScan, scan status, smart playlist files. |
+| `core/navidrome_config.py` | Server-side Navidrome settings stored with mode `0600`. |
+| `core/audiophile_engine.py` | Optional advanced diagnostics: DSD noise check, ReplayGain measurement, gapless check, full audit, album audit. |
+| `core/fingerprint.py` | `fpcalc` wrapper and fingerprint comparison. |
+| `core/paths.py` | Cache directory resolver and path containment guard. |
+
+## Frontend files
+
+| Path | Responsibility |
+| --- | --- |
+| `static/index.html` | Minimal app shell: sidebar navigation, main view container, track drawer, toast stack. |
+| `static/tokens.css` | UI3 foundation layer: semantic light/dark color tokens, spacing, type scale, radii, layout tokens, elevation. |
+| `static/style.css` | Product components. Uses only tokens from `tokens.css`; no hard-coded colors. |
+| `static/app.js` | Vanilla JavaScript state, rendering, event delegation, job polling, drawer, organizer preview/edit, settings. |
+| `static/favicon.svg` | App icon. |
+
+## Frontend state and navigation
+
+The frontend keeps a small in-memory state object. Top-level views are:
+
+- `quality` (default): scan controls, job status, summary cards, filtered track table.
+- `library`: album grid or duplicate panel. Selecting an album switches to a focus view and hides the sidebar.
+- `organize`: preview form, grouped plan, edit filename, apply, rollback.
+- `settings`: vault info, Navidrome form, smart playlists, tag rollback, theme toggle.
+
+The track drawer is an overlay dialog with three tabs: overview, quality, and advanced. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, `/api/tag/*`, and `/api/audiophile/audit` on demand.
+
+Browser history stores the opened album ID in `history.state` and `#album=<id>` so the back button returns to the library view.
+
+## Storage
+
+All persistent state is under `AUDIO_TOOLS_CACHE_DIR`:
+
+| File | Contents |
+| --- | --- |
+| `audio_scoring.sqlite` | `analysis_cache`, `analysis_files`, `scoring_jobs`, `scoring_results`. |
+| `tag_backups.sqlite` | Original tags per file before the first app-managed tag write. |
+| `duplicate_review.sqlite` | Duplicate review decisions and archive/restore journal. |
+| `scan_cache-<hash>.sqlite` | Incremental duplicate scan cache per vault. |
+| `navidrome.json` | Server-side Navidrome URL, username, password. Mode `0600`. |
+| `metadata_organize_plan.json` | Current preview plan waiting for apply. |
+| `spectrograms/` | Cached spectrogram PNG files. |
+
+The vault itself stores `.metadata_organize_rollback.json` for organizer undo and `_Duplicates_Archive/` for archived byte duplicates. Both are excluded from library and duplicate scans.
+
+## Library snapshot cache
+
+`library_snapshot()` caches the scan result in memory for up to 15 seconds. The cache key includes the music root stamp and SQLite database/WAL stamps. Mutations call `invalidate_library()`, and the UI can force a refresh with `POST /api/library/refresh`. Quality results are attached only when the stored engine signature, rule version, and file stats still match the current file.
+
+## Safety boundaries
+
+- All file API paths resolve through `core.paths.vault_path`, which rejects paths outside `HIRES_VAULT_DIR` and symlink escapes.
+- Directory traversal skips symlinks and internal directories.
+- Organizer apply validates source stamps and destination conflicts before moving; `execute_tiering` writes rollback intent before each move and refuses overwrites.
+- Moving a file remaps its saved quality result to the new path and updates file stats.
+- Duplicate archive/restore verifies SHA-256 before and after, refuses to archive the last copy, and uses hard links to avoid overwriting.
+- Tag writes back up original managed tags before writing; revert restores from the backup.
+- Subprocess calls use fixed executable names and argument arrays, no shell, with timeouts and resource limits.
+- Decoder protocol and demuxer whitelists reject network/playlist inputs.
+
+## Main API groups
+
+- Library: `GET /api/library`, `POST /api/library/refresh`, `GET /api/track?filepath=...`, `GET /api/cover?filepath=...`, `GET /api/spectrogram`, `GET /api/stream`.
+- Status: `GET /api/health`, `GET /api/status`.
+- Scoring: `/api/scoring/config`, `/api/scoring/analyze`, `/api/scoring/jobs` and job subroutes including `results`, `cancel`, `resume`, and `export`.
+- Organizer: `POST /api/organize/preview`, `/edit`, `/apply`, `/rollback`.
+- Duplicates: `GET /api/duplicates`, `POST /api/duplicates/archive-byte-dupes`, `/rollback`, `/decision`.
+- Tags and diagnostics: `POST /api/tag/apply`, `/batch`, `/revert`, `/rollback-all`; `POST /api/audiophile/audit`, `/audit-album`; `GET /api/fingerprint/info`; `POST /api/fingerprint/compare`.
+- Navidrome: `GET/POST/DELETE /api/navidrome/config`, `POST /api/navidrome/test`, `/scan`, `/scan-status`, `GET /api/navidrome/smart-playlists`, `POST /api/navidrome/smart-playlists/install`.
+
+`POST /api/analyze` is kept as a small compatibility endpoint that runs a BALANCED analysis and returns the result and quality verdict.

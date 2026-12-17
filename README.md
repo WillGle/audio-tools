@@ -1,230 +1,188 @@
-# Audio Tools for Navidrome
+# Audio Tools
 
-Công cụ kiểm tra tính nhất quán kỹ thuật của thư viện nhạc, đo tín hiệu, ReplayGain, Gapless và phân nhóm định dạng cho Navidrome/Plex/Subsonic. Không xác minh nguồn master chỉ từ phổ và không coi Hi-Res là bảo đảm chất lượng nghe. Các chức năng phục vụ từng nhu cầu riêng: kiểm tra tệp, xem số đo âm thanh, cân bằng âm lượng, rà soát phát liên tục, tìm bản trùng, sắp xếp và ghi tag. Chọn công cụ theo nhu cầu của từng bài hoặc thư viện.
+Audio Tools is a small homelab web app for checking music file quality and organizing a music library by album. It runs beside Navidrome (or another Subsonic-compatible server) and shares the same music directory.
 
----
+Main features:
 
-## 📦 Yêu Cầu & Cài Đặt (Requirements)
+- **Practical quality checks**: detect suspected upscaled Hi-Res files, bit-depth padding, lossy containers, corrupt files, and files that need review. Results include spectral evidence, an estimated source sample rate, a score, coverage, and a spectrogram.
+- **Album-centric organizer**: group albums by `ALBUMARTIST` and move them to `AlbumArtist/Album/Track - Title`. A collaboration album is not split into per-artist folders. If `ALBUMARTIST` is missing and tracks have different artists, the album goes under `Various Artists`.
+- **Focused UI**: four navigation items (`Kiểm tra`, `Thư viện`, `Sắp xếp`, `Cài đặt`). Opening an album hides navigation for a focus view. Opening a track shows a detail drawer with metadata, quality evidence, spectrogram, playback, tagging, and advanced diagnostics.
+- **UI3 design system**: all colors, spacing, type sizes, radii, and elevation come from `static/tokens.css`. Light and dark themes are supported.
+- **Existing features kept**: background scans with progress, cancel, and JSON/JSONL/CSV export; quality tags and ReplayGain tags when `rsgain` is installed; tag backup and rollback; duplicate review and archive; Chromaprint fingerprints; Navidrome/Subsonic connection and rescan requests.
 
-### 1. Thư viện Python
-Có thể cài đặt qua `pip` hoặc chạy trực tiếp bằng `uv`:
+Quality verdicts are based on file evidence. A spectral cutoff or padding pattern is strong evidence, but it cannot prove the recording's master history. The UI uses labels such as "suspected upscale / fake Hi-Res" and shows the measured evidence instead of claiming absolute proof.
+
+## Documentation
+
+- [Documentation index](docs/README.md)
+- [Architecture](docs/architecture.md)
+- [Library and organizer](docs/library-and-organizer.md)
+- [Scoring methodology](docs/audio-scoring-methodology.md)
+- [Detectors and dependencies](docs/audio-detectors.md)
+- [Test results](docs/audio-test-results.md)
+- [UI and UI3 rules](docs/ui.md)
+- [Homelab deployment](docs/deployment.md)
+- [CI and image builds](docs/ci.md)
+- [Navidrome LXC guide](NAVIDROME_LXC_GUIDE.md)
+
+## Requirements
+
+### Python
 
 ```bash
-# Cài đặt qua pip tiêu chuẩn:
 pip install -r requirements.txt
-
-# Hoặc cài đặt kèm môi trường phát triển / kiểm thử:
-pip install -r requirements-dev.txt
-
-# Nếu sử dụng uv (cực nhanh, tự động nạp pyproject.toml):
-uv run python3 app.py
+# or
+uv run python app.py
 ```
 
-Các gói phụ thuộc chính:
-- `fastapi` & `uvicorn[standard]`: REST API & Web Server
-- `mutagen`: Trích xuất và ghi Metadata (FLAC, MP3 ID3, M4A, DSF)
-- [`MediaFile`](https://github.com/beetbox/mediafile): Thống nhất ghi tag giữa các định dạng; Mutagen giữ dữ liệu tag gốc cho hoàn tác.
-- `numpy`: FFT và thống kê PCM; DR estimate theo block 3 giây, không coi là TT DR được chứng nhận.
-- `pydantic`: Kiểm thực dữ liệu API
+### System tools
 
-### 2. Tiện ích hệ thống (System Dependencies)
-Cần có sẵn các công cụ dòng lệnh:
-- **`ffmpeg` / `ffprobe`**: Dùng để giải mã luồng audio, đo EBU R128 LUFS và render Spectrogram.
-- **`flac`**: Dùng để đối chiếu Audio MD5 và kiểm tra frame CRC (`flac -t`).
-- **[`rsgain` >= 3.6](https://github.com/complexlogic/rsgain)**: Đo ReplayGain 2.0 và True Peak ở chế độ chỉ đọc; MediaFile ghi các giá trị này khi chọn gắn tag. FFmpeg vẫn đo LUFS/LRA và xử lý DSF/DFF để tương thích với rsgain 3.6 chưa hỗ trợ DSD.
-- **`fpcalc` (Chromaprint)**: Tạo fingerprint âm học. Đây là tiện ích hệ thống, không phải gói Python `chromaprint`.
+These tools must be in `PATH`:
 
-Trên NixOS, có thể chạy với các tiện ích trong môi trường tạm:
+- `ffmpeg` and `ffprobe`: decode audio, measure EBU R128 loudness, and generate spectrograms.
+- `flac`: check FLAC frames and MD5.
+- `rsgain` >= 3.6 (optional): measure and write ReplayGain 2.0. Without it, the "Đo & ghi ReplayGain" action reports an error, but quality classification tags still work.
+- `fpcalc` from Chromaprint (optional): fingerprints and recording comparison. On Debian/Ubuntu, install `libchromaprint-tools`.
+
+On NixOS:
 
 ```bash
 nix-shell -p ffmpeg flac chromaprint rsgain --run './start.sh'
 ```
 
-Hoặc cài `rsgain` vào profile người dùng để các lần khởi động thông thường cũng
-có công cụ này trong `PATH`:
-
-```bash
-nix profile add nixpkgs#rsgain
-rsgain --version # yêu cầu >= 3.6
-```
-
-`rsgain` là yêu cầu hệ thống cho đo và ghi ReplayGain; `pip install` không cài
-công cụ này. Khởi động lại ứng dụng sau khi cài để tiến trình nhận `PATH` mới.
-
-Các công cụ phải có trong `PATH` của tiến trình chạy ứng dụng. Thiếu rsgain hoặc đo lỗi sẽ báo lỗi, không ghi ReplayGain mặc định. Tag `R128_TRACK_GAIN` được lưu dưới dạng số nguyên Q7.8 qua MediaFile.
-
-Sao lưu mới giữ nguyên các tag bị thay đổi, gồm nhiều giá trị, ngôn ngữ ID3 và dữ liệu MP4. Sao lưu cũ vẫn đọc được, nhưng chỉ khôi phục thông tin đã lưu trước đây (ví dụ, bản cũ không lưu ngôn ngữ của comment ID3).
-
----
-
-## 🚀 Khởi Động Web App
-
-```bash
-# Khởi động dịch vụ trên cổng 5050:
-./start.sh
-```
-
-Truy cập giao diện Web tại: **`http://localhost:5050`**. Mặc định chỉ lắng nghe trên máy cục bộ; `HOST` và `PORT` có thể cấu hình khi chạy `start.sh`. Ứng dụng chưa có đăng nhập; chỉ mở ra mạng tin cậy hoặc qua proxy có xác thực.
-
----
-
-## Duyệt và sắp xếp kho nhạc local
-
-Trong **Sắp xếp**, nhập thư mục tải mới (tương đối trong kho,
-ví dụ `Downloads`), hoặc để trống để quét toàn bộ. Bấm **Đọc metadata & xem trước**.
-Ứng dụng đọc tag trong cả thư mục con và đề xuất
-`Nghệ sĩ / Album / Số bài - Tên bài.ext`, ưu tiên album artist để gom album.
-Ô **Mẫu tên file** cho phép sửa công thức, mặc định `{track} - {title}`; ví dụ
-`{artist} - {title}` hoặc `{title}`. Hỗ trợ thêm `{album}`, `{disc}`; không thêm
-đuôi file hoặc dấu phân cách thư mục. `{title}` là bắt buộc. Số bài/đĩa có hai
-chữ số; tag thiếu để trống. Đĩa từ 2 trở lên tự thêm `D02 - ` nếu mẫu chưa có `{disc}`.
-Đổi mẫu cần xem trước lại. Tên cũ/mới được tách khỏi thư mục và tô phần khác biệt;
-nhãn riêng cho biết chỉ đổi tên, chuyển thư mục hay giữ nguyên.
-Lọc nhóm sẵn sàng, thiếu metadata, trùng đích hoặc đã đúng vị trí để kiểm tra.
-Danh sách dạng bảng so sánh tên cũ/mới và thư mục tương ứng ngay bên dưới,
-cuộn đến hết kết quả trong khung với tiêu đề cột cố định, không phân trang.
-Tìm theo tên cũ/mới, nghệ sĩ, album hoặc thư mục; lọc bài có đổi tên hoặc chỉ
-chuyển thư mục. Mở **Chi tiết** để xem metadata. Bấm **Sửa tên** ngay cạnh tên đề xuất để chỉnh
-riêng từng bài, rồi **Lưu tên** hoặc **Hủy**. Giữ nguyên đuôi file; hệ thống kiểm
-tra lại trùng tên sau khi lưu. Chỉ bản xem trước thay đổi, chưa đổi tên file thật.
-Đọc metadata lại sẽ tạo đề xuất mới và bỏ các chỉnh sửa thủ công. Nút áp dụng xử lý mọi bài sẵn sàng trong bản xem trước,
-kể cả các bài ngoài nhóm đang lọc.
-
-**Áp dụng đổi tên & di chuyển** yêu cầu xác nhận bản xem trước. Chỉ các bài sẵn
-sàng được chuyển; không ghi đè, sửa tag hoặc mã hóa lại audio. Thiếu tên/nghệ sĩ
-thì giữ nguyên, không suy đoán từ tên ngẫu nhiên; thiếu album dùng `Chưa rõ album`.
-Mở **Hoàn tác sắp xếp** để khôi phục vị trí các lần sắp xếp metadata đã áp dụng.
-Nhật ký `.metadata_organize_rollback.json` tách riêng khỏi phân cấp chất lượng.
-Không xóa thư mục rỗng, không di chuyển ảnh bìa/CUE hay các tệp phụ.
-Nếu file thay đổi sau khi xem trước, cần tạo lại bản xem trước.
-
-Tìm theo tên bài, nghệ sĩ, album hoặc đường dẫn trong bảng Kho nhạc; dùng bộ lọc
-cột và sắp xếp theo nghệ sĩ/album để duyệt mà không cần di chuyển file.
-
-## Audio Authenticity & Integrity
-
-Mở **Tổng quan**, chọn phạm vi (một bài, các bài đã chọn hoặc thư mục),
-chọn chế độ rồi bấm **Bắt đầu kiểm tra**. Có thể tìm bài bằng tên và chọn bằng
-phím mũi tên/Enter, hoặc chọn nhiều bài ở Kho Nhạc rồi bấm nút kiểm tra.
-Kết quả hiển thị điểm authenticity, confidence, coverage, cảnh báo toàn vẹn và
-đối chiếu khai báo với phép đo. Chọn **Chi tiết** trong bảng để xem từng bài;
-mở thẻ chẩn đoán để đọc bằng chứng và số liệu. Có thể hủy hoặc xem lại lượt quét.
-Thiết lập tự thu gọn khi bắt đầu quét và có thể mở lại. Khi quét nhiều bài,
-chọn **Chi tiết** để mở kết quả từng bài; bảng đối chiếu thông số và menu xuất
-kết quả được thu gọn để ưu tiên tiến độ và danh sách.
-Các kiểm tra playback, ReplayGain, gapless, fingerprint và phân tầng nằm trong
-phần chẩn đoán bổ sung, tách khỏi điểm. Ghi tag và quản lý file vẫn là thao tác riêng.
-
-- FAST: sàng lọc 20 giây đầu, luôn sơ bộ và không hiện điểm số chính thức.
-- BALANCED: mặc định; giải mã toàn file, kiểm tra FLAC và đo nhiều cửa sổ.
-- DEEP: nhiều cửa sổ hơn và flaccheck `max` khi có.
-- Hàng đợi nền, concurrency 1–4, hủy, lưu tiến độ/kết quả SQLite, tải JSON/JSONL/CSV.
-- Kỳ vọng codec/container/sample rate/bit depth/lossless, nguồn/bản phát hành và
-  tệp tham chiếu đều tùy chọn. Đường dẫn phải trong kho nhạc.
-- Cache theo SHA-256 nội dung, rules/config, detector/engine, mode và tham chiếu.
-  Khởi động lại giữ kết quả đã xong; job dở được ghi INTERRUPTED để quét lại.
-- Missing checksum khác checksum sai. Padding yêu cầu bit thấp **luôn** bằng 0
-  qua toàn file từng kênh, đủ mẫu không im lặng. Dither không chứng minh native 24-bit.
-- Cutoff phổ hoặc thiếu siêu âm chỉ yêu cầu REVIEW; không tự kết luận MP3/AAC,
-  bitrate hay upsampling. Các detector lịch sử nguồn hiện chưa được phép trừ điểm.
-- Điểm 100 có thể chỉ bao phủ 61.5% trọng số áp dụng. Xem coverage và các rule chưa
-  kết luận; nhiều tệp Hi-Res sẽ có N/A. Lỗi toàn vẹn luôn hiện độc lập với điểm.
-- Sau khi lượt quét dừng, bấm tiêu đề Tệp / Điểm / Coverage / Kết quả để sắp xếp
-  toàn bộ kết quả; bấm lại để đảo chiều. Kết quả ưu tiên lỗi nặng trước, N/A luôn
-  ở cuối cột số. Xem thêm tiếp tục đúng thứ tự; xuất file giữ thứ tự ghi nhận.
-
-FFmpeg/ffprobe và `flac` là công cụ chính, đã kiểm thử bằng FFmpeg 8.0 / FLAC 1.5.0
-trên Linux. flaccheck 0.1.2 là **tùy chọn, thử nghiệm**, gọi riêng qua PATH; xem
-[dependency review](docs/audio-detectors.md) để kiểm tra license, checksum và
-false positives trước khi cài. Không tải audio lên dịch vụ bên ngoài.
-
-Dùng một worker ứng dụng. `HIRES_VAULT_DIR` xác định ranh giới kho nhạc;
-`AUDIO_TOOLS_CACHE_DIR` đổi vị trí cache (mặc định `./cache`; trên Vercel dùng `/tmp/audio-tools/cache`). Cache trên Vercel là tạm thời, không được chia sẻ giữa các instance và có thể mất khi instance khởi động lại. Ví dụ:
+## Run locally
 
 ```bash
 HIRES_VAULT_DIR="/path/to/Music" ./start.sh
-
-# Phân tích trực tiếp bằng Python, không qua UI:
-uv run python - <<'PYTHON'
-import json
-from core.audio_scoring import analyze
-result = analyze("/path/to/Music/track.flac", mode="BALANCED")
-print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
-PYTHON
-
-# Tạo job quét thư mục; chuỗi folder rỗng = toàn bộ kho:
-curl -X POST http://localhost:5050/api/scoring/jobs \
-  -H 'Content-Type: application/json' \
-  -d '{"folder":"","mode":"BALANCED","concurrency":2}'
-# GET /api/scoring/jobs/{job_id}, /results?offset=0&limit=50
-# POST /api/scoring/jobs/{job_id}/cancel
-# GET /api/scoring/jobs/{job_id}/export?format=json|jsonl|csv
+# default URL: http://127.0.0.1:5050
 ```
 
-Chi tiết: [phương pháp/giới hạn](docs/audio-scoring-methodology.md),
-[detector và dependency](docs/audio-detectors.md),
-[kết quả test thực tế](docs/audio-test-results.md),
-[JSON đo thật](docs/examples/).
+Environment variables:
 
-Kiểm thử tái lập (chỉ tạo audio tổng hợp trong thư mục tạm):
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HIRES_VAULT_DIR` | `/mnt/vault/GleVault/Hires` | Music root boundary. API paths must stay inside this directory. |
+| `AUDIO_TOOLS_CACHE_DIR` | `./cache` | SQLite databases, Navidrome config, rollback logs, spectrograms, and tag backups. |
+| `HOST` | `127.0.0.1` | Use `0.0.0.0` in a container or to allow LAN access. |
+| `PORT` | `5050` | HTTP port. |
+
+The app has no built-in login. If it is reachable from a LAN or the internet, put it behind an authenticated reverse proxy (Authelia, Traefik, Caddy basic auth, etc.) or limit access to a trusted network.
+
+## Homelab deployment
+
+### Docker Compose with Navidrome
+
+Set `MUSIC_DIR` to the real music directory, then run:
 
 ```bash
-uv run pytest -q
-uv run python -m tests.calibrate_audio /tmp/audio-fixtures /tmp/audio-results
-# Playwright dùng Chromium hệ thống; không cần tải browser bundle:
-uv run --extra browser python tests/browser_audio.py /tmp/audio-fixtures /tmp/audio-browser
+MUSIC_DIR=/srv/music docker compose up -d --build
 ```
 
-Playwright chỉ thuộc extra `browser`, không cài cùng runtime hoặc bộ test Python.
-BALANCED không chạy flaccheck để tránh thêm một lượt decode/toàn bộ buffer thử nghiệm.
+[`docker-compose.yml`](docker-compose.yml) starts:
 
-Danh sách bài hát được quét từ vault hiện tại. Dashboard dùng kết quả kiểm định còn khớp engine, rule và file; nhóm CD/lossy có thể phân loại từ metadata khi chưa kiểm định, với chú thích ở nhãn bài hát. Bài chưa xác định không được gán số liệu chất lượng mẫu.
+- `audio-tools` on port `5050`, with `MUSIC_DIR` mounted at `/music` (read/write for organizing and tagging) and a persistent `/cache` volume.
+- `navidrome` on port `4533`, with the same music directory mounted at `/music`.
 
-CLI tổ chức thư viện dùng chung nhật ký `.vault_tiering_rollback.json` với Vault Tiering; khôi phục bằng `python organize_library.py --rollback /path/to/vault`. Khi có xung đột, file đích được giữ nguyên và mục rollback lỗi được giữ lại để thử lại.
+Remove the `navidrome` service and the `depends_on` entry if you already run Navidrome elsewhere.
 
-## Giao diện và kết nối Navidrome
+In Audio Tools, open **Cài đặt** → **Navidrome / Subsonic**:
 
-Số lượng và dung lượng lấy từ lượt quét; chỉ số âm thanh lấy từ phép đo. Không hiển thị số liệu mẫu hoặc tự gán giá trị cho phép đo thiếu. Khi đang tải, tải lỗi hoặc chưa đo, giao diện hiện `—` hoặc trạng thái tương ứng; số `0` chỉ hiển thị khi có kết quả xác định bằng 0.
+- URL: `http://navidrome:4533` inside the same Compose network, or the URL of your existing Navidrome server.
+- Enter a Navidrome admin username and password, click **Kiểm tra kết nối**, then **Lưu kết nối**.
 
-Ứng dụng mở ở **Tổng quan chất lượng**: tổng tệp, hi-res theo định dạng, nghi upsample, lossy/lỗi kỹ thuật, lossless tiêu chuẩn, cần xem xét và chưa kiểm tra. Bấm một nhóm để lọc ngay trên dashboard; **Chi tiết** mở bằng chứng đã lưu, **Quét toàn bộ kho** bắt đầu kiểm tra. Mỗi tệp chỉ thuộc một nhóm; kết quả thay đổi tệp hoặc phiên bản engine bị loại đến khi quét lại. Hi-res không xác minh độ phân giải gốc; nghi upsample chỉ là dấu hiệu phổ, không kết luận giả nguồn. Thanh điều hướng luôn ở trên cùng, mở trực tiếp **Tổng quan**, **Kho nhạc**, **Sắp xếp**, **Bài trùng**, **Phân nhóm**, **Ghi tag**, **Cài đặt**. Trên điện thoại thanh này cuộn ngang. Các chức năng xem trước, xác nhận, xuất, hoàn tác, lịch sử quét và hủy vẫn được giữ.
+See [docs/deployment.md](docs/deployment.md) for systemd, reverse proxy, and image usage.
 
-Trong **Cài đặt**, lưu URL, tài khoản và mật khẩu Navidrome một lần. Hai ứng dụng phải đọc cùng tệp nhạc; đường dẫn mount có thể khác nhau. Kết nối được giữ trong `AUDIO_TOOLS_CACHE_DIR/navidrome.json` (mặc định `cache/navidrome.json`), quyền `0600`; API không trả lại mật khẩu. Thông tin trình duyệt từ phiên bản cũ được chuyển một lần rồi xóa khỏi localStorage sau khi lưu thành công. Mật khẩu trống giữ giá trị cũ khi URL và tài khoản không đổi; nút xóa kết nối loại bỏ cấu hình trên máy chủ.
+### Systemd
 
-Sau mỗi đợt thay đổi tệp/tag hoặc hoàn tác, ứng dụng yêu cầu Navidrome quét một lần, kể cả khi chỉ một phần thao tác thành công. Kết quả cục bộ và trạng thái quét hiển thị riêng; lỗi kết nối không đảo ngược thay đổi cục bộ và có nút thử cập nhật lại. Quét đầy đủ là lựa chọn thủ công. Hoàn tất quét chỉ xác nhận lượt quét chung, không chứng minh mọi bài đã xuất hiện trên Navidrome.
+Use [deploy/audio-tools.service](deploy/audio-tools.service) and [deploy/audio-tools.env.example](deploy/audio-tools.env.example) as templates. Edit paths, user, and environment values for your host.
 
-Danh sách kho được dùng lại tối đa 15 giây và làm mới sau thao tác thay đổi; bấm **Làm mới** để nhận ngay thay đổi bên ngoài. Không thêm dependency runtime; Playwright vẫn chỉ là tùy chọn kiểm tra trình duyệt.
+## Quality checks
 
-## Duyệt bản trùng và phục hồi lượt quét
+Open **Kiểm tra**, choose a mode (`FAST`, `BALANCED`, or `DEEP`), optional folder, and concurrency, then click **Bắt đầu quét**. Results are cached in SQLite by file content and engine version. When a file is moved by the organizer, its saved result follows the new path.
 
-Đề xuất giữ bản trùng ưu tiên kết quả toàn vẹn còn khớp tệp và phiên bản engine,
-sau đó mới đến metadata và vị trí. Tên có `(1)`, DSD hoặc độ phân giải cao không
-chứng minh chất lượng nghe hay nguồn master. Trùng metadata, tên hoặc fingerprint
-chỉ là nhóm cần xem xét; không được dùng để tự lưu trữ các bản phát hành khác nhau.
+Result groups:
 
-Chọn **Giữ tất cả**, **Khác bản phát hành** hoặc **Bỏ qua nhóm này** để lưu quyết
-định trên máy chủ. Nhóm đã duyệt được ẩn mặc định; bật **Hiện nhóm đã duyệt** để
-xem lại và hoàn tác quyết định. Quyết định gắn với kho, thành viên nhóm và trạng
-thái tệp; nhóm thay đổi sẽ cần duyệt lại.
+- `Hi-Res — phổ đạt`: lossless file above 16-bit or 48 kHz with no padding or upscale evidence.
+- `Nghi upscale / fake Hi-Res`: high-rate container with a clear early spectral cutoff. The result includes the measured boundary, drop in dB, and estimated source rate.
+- `Fake Hi-Res — padding bit`: file declares more than 16 bits, but low bits are always zero across the decoded PCM.
+- `Lossless CD`, `Lossy`, `Lỗi toàn vẹn` (integrity error), and `Cần xem xét` (review needed).
 
-Chỉ bản trùng từng byte được lưu trữ, sau khi đọc lại và đối chiếu SHA-256 với
-bản còn giữ. Không cho phép chuyển hết các bản của một nhóm. Nhật ký được ghi
-trước mỗi lần chuyển vào `_Duplicates_Archive/<mã thao tác>/...`; **Hoàn tác lưu
-trữ** khôi phục các thao tác còn trong nhật ký, không ghi đè tệp hiện có và không
-đi qua symlink. Bản lưu trữ bị sửa hoặc xung đột được giữ lại cùng thông báo lỗi.
-Nguồn và thư mục lưu trữ phải cùng filesystem có hỗ trợ hard link; nếu không,
-thao tác báo lỗi và giữ nguyên nguồn. Lưu trữ trong cùng kho không giảm dung lượng
-đĩa đã dùng. Giữ bản sao lưu riêng ngoài ứng dụng.
+See [docs/audio-scoring-methodology.md](docs/audio-scoring-methodology.md) for the full model and limits.
 
-Lượt quét bị gián đoạn, hủy hoặc lỗi có nút **Tiếp tục tệp còn lại**; nút
-**Thử lại tệp lỗi** chỉ tạo lượt mới cho các tệp đã báo lỗi. Lịch sử cũ được giữ.
-Tiếp tục dùng danh sách tệp đã tìm được và tùy chọn cũ, bỏ qua kết quả thành công
-còn hiệu lực; tệp đã đổi sẽ được kiểm tra lại. Nếu có tệp tham chiếu, các kết quả
-được kiểm tra lại để tránh dùng bằng chứng tham chiếu cũ. Nếu gián đoạn trước khi
-ghi danh sách tệp, thư mục sẽ được liệt kê lại. Đây là tiếp tục theo tệp, không
-tiếp tục giải mã ở giữa một tệp.
+## Album organizer
 
-Mọi cache, quyết định, nhật ký lưu trữ và backup tag dùng `AUDIO_TOOLS_CACHE_DIR`.
-Lần đầu dùng vị trí mới, backup tag cũ trong `cache/tag_backups.sqlite` được sao
-chép nguyên vẹn nếu đích chưa có DB; nguồn cũ được giữ nguyên. Cache quét trùng
-tách theo kho. Sao lưu thư mục cache để giữ quyết định và khả năng hoàn tác;
-không dùng cache tạm thời cho tác vụ ghi tag hoặc quản lý tệp cần phục hồi lâu dài.
+Open **Sắp xếp**, enter a folder (or leave empty for the whole library), choose a filename pattern (`{track} - {title}` by default), and click **Đọc metadata & xem trước**.
+
+Destination layout:
+
+```text
+<AlbumArtist>/<Album>/<Track> - <Title>.<ext>
+```
+
+Rules:
+
+- `ALBUMARTIST` wins.
+- If `ALBUMARTIST` is missing and every track has the same artist, use that artist.
+- If `ALBUMARTIST` is missing and artists differ, use `Various Artists`.
+- Missing album goes to `Singles`.
+- Missing title or artist stays unchanged and is marked **Cần xem xét**; the app does not guess from filenames.
+- Files are never overwritten or re-encoded.
+- Discs numbered 2 or higher get a `D02 - ` prefix when `{disc}` is not in the pattern.
+- Preview supports per-track filename edits and conflict detection.
+- Apply only moves `READY` items and writes `.metadata_organize_rollback.json` before each move. **Khôi phục vị trí cũ** restores moves still in the journal.
+- Cover images, CUE files, and other sidecar files are not moved.
+- Quality results are remapped to new paths after apply and rollback.
+
+CLI:
+
+```bash
+python organize_library.py --dry-run /path/to/vault
+python organize_library.py --execute /path/to/vault
+python organize_library.py --rollback /path/to/vault
+```
+
+See [docs/library-and-organizer.md](docs/library-and-organizer.md) for details and group rules.
+
+## Navidrome pairing
+
+- Connection settings are stored on the server at `AUDIO_TOOLS_CACHE_DIR/navidrome.json` with mode `0600`. The API never returns the password.
+- After organizing, tagging, or archiving duplicates, the app calls Subsonic `/rest/startScan.view` once. A connection failure does not undo local changes.
+- Smart playlist `.nsp` files match the quality labels written by the app (for example `Hi-Res — phổ đạt` and `Nghi upscale / fake Hi-Res`). They filter by tag; they do not verify master provenance.
+- The track drawer can play a local preview through `/api/stream`. Normal listening still happens in Navidrome.
+
+## Tests and CLI
+
+```bash
+uv sync --extra dev
+uv run pytest -q
+python scripts/check_ui.py
+node --check static/app.js
+uv run python -m tests.calibrate_audio /tmp/audio-fixtures /tmp/audio-results
+python check_hires.py "/path/to/track.flac" BALANCED
+```
+
+The test suite generates synthetic audio in a temporary directory. It covers upscaled 96/192 kHz files, 24-bit padding, MP3/AAC transcodes, FLAC corruption, organizer grouping for collaboration albums, job persistence/export, and path safety.
+
+## CI and Docker image
+
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on pull requests, `workflow_dispatch`, and as a reusable workflow:
+  - Python tests on Ubuntu with `ffmpeg`, `flac`, and `libchromaprint-tools`; Python 3.11 and 3.13; `uv sync --frozen`.
+  - JavaScript syntax check, HTML parse check, and UI3 token audit (`scripts/check_ui.py`).
+  - Docker build without push, then a container health check on `/api/health`.
+- [`.github/workflows/build.yml`](.github/workflows/build.yml) runs on pushes to `main`, tags `v*`, and manual dispatch. It runs CI first, then builds and pushes `linux/amd64` and `linux/arm64` images to GHCR:
+  - `ghcr.io/<owner>/<repo>:main`, `:latest`, `:sha-...`;
+  - tag `v2.0.0` also produces `:2.0.0`, `:2.0`, and `:v2.0.0`.
+
+See [docs/ci.md](docs/ci.md) for details and permissions notes.
+
+## Main API endpoints
+
+- `GET /api/library`, `GET /api/track?filepath=...`, `POST /api/library/refresh`
+- `GET /api/status`, `GET /api/health`
+- `/api/scoring/*`: `config`, `analyze`, `jobs` (create/status/cancel/resume/results/export JSON/JSONL/CSV)
+- `/api/organize/preview|edit|apply|rollback`
+- `/api/duplicates`, `archive-byte-dupes`, `rollback`, `decision`
+- `/api/tag/apply|batch|revert|rollback-all`, `/api/audiophile/audit|audit-album`, `/api/fingerprint/info|compare`
+- `/api/navidrome/config|test|scan|scan-status|smart-playlists`
+
+Back up the cache directory to keep settings, duplicate decisions, tag backups, and rollback ability. Do not use temporary cache storage for tagging or file management if you need long-term recovery.

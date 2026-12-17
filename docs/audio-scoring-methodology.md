@@ -1,178 +1,162 @@
-# Audio Authenticity & Quality Scoring Engine
+# Audio scoring methodology
 
-The primary domain measures technical consistency with declared or user-entered
-claims. It cannot identify an original master, certify native Hi-Res, infer an
-MP3 bitrate from cutoff, or rank listening quality. Mastering diagnostics are a
-separate domain. Nothing in a scoring scan edits, tags, normalizes, resamples,
-moves or deletes source files.
+The scoring engine is read-only. It measures audio files, produces evidence and a heuristic score, and classifies files into practical library groups. It does not edit, tag, move, or re-encode files. Master provenance cannot be proven from a file alone, so strong spectral evidence is reported as a suspicion with measurements.
 
-## Reproducible evidence model
+## Engine layout
 
-The versioned configuration is
-[`core/audio_scoring/rules.v1.json`](../core/audio_scoring/rules.v1.json).
-Initial category weights are integrity 20, metadata 10, lossy transcode 25,
-bit depth 15, sample rate 20, technical defects 10. They are product heuristics,
-not an audio standard. Rules return status, confidence, raw measurements,
-evidence family/code, penalty in weighted points, contribution, explanation,
-detector/version and limitations. Pydantic validates this evidence envelope.
+- `core/audio_scoring/measurements.py`: streaming FFmpeg decode, sample statistics, spectral sections.
+- `core/audio_scoring/tools.py`: ffprobe, FLAC integrity, loudness, tool versions, optional flaccheck adapter.
+- `core/audio_scoring/__init__.py`: rule evaluation, aggregation, reference comparison, orchestration.
+- `core/audio_scoring/classify.py`: maps scores and evidence to quality verdict groups.
+- `core/audio_scoring/service.py`: SQLite cache, background jobs, progress, cancellation, export.
+- `core/audio_scoring/api.py`: `/api/scoring/*` routes.
+- `core/audio_scoring/rules.v1.json`: versioned weights, penalties, thresholds, modes, limits.
 
-For each applicable category with usable evidence:
+Engine version is `2.0.0`; rule version is `1.1.0`. `engine_signature()` hashes the Python source files in `core/audio_scoring/`, so code changes invalidate cached results.
 
-`contribution = category_weight × (1 − configured_penalty_fraction)`
+## Modes
 
-`coverage = assessed_weight / applicable_weight`
+| Mode | Decode | Spectral sections | FLAC integrity | EBU R128 | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `FAST` | First 20 seconds | 1 | Skipped | Skipped | Always preliminary; no numeric score. |
+| `BALANCED` | Full file | 6 | `flac --test` | Yes | Default mode. |
+| `DEEP` | Full file | 24 | `flac --test` | Yes | Optional flaccheck runs only here. |
 
-`score = 100 × sum(contributions) / assessed_weight`
+All channels are kept at the native sample rate. The engine does not resample, downmix, or normalize.
 
-NOT_APPLICABLE categories leave the applicable denominator. INCONCLUSIVE and
-unresolved REVIEW categories stay in it, but contribute neither points nor
-penalties until assessed. A REVIEW may be assessable for direct measurements
-(e.g. DC offset without a configured penalty); spectral source-history REVIEW
-is always unassessed. The initial numeric-score gate is coverage ≥60%; FAST
-always suppresses a numeric score. Confidence concerns the scope of the evidence,
-not the likelihood of genuine provenance; the aggregate is deliberately capped
-at MEDIUM even at complete coverage. Critical integrity FAIL overrides the band
-and suppresses a favorable score independently of numeric-score availability.
+## Measurements
 
-The dashboard colors scores and verdicts using the result's stored configuration:
-90–100, 75–89, 50–74 and 0–49 are the initial score bands. Confirmed rule FAIL
-or critical integrity failure takes red priority; SUSPECT takes orange; REVIEW
-takes amber, including when no numeric score is available. Otherwise coverage
-below the configured confidence threshold (initially 80%) produces an amber
-scope warning even at 100 points. Unassessed results without such warnings are
-gray. Green means no warning in the assessed scope, never verified provenance.
-Coverage uses its own colors and the configured 60%/80% gates; insufficient
-coverage does not establish a defective or fraudulent file. These are display
-rules and do not alter measurements, penalties, score gates or cached results.
+### Decode and integrity
 
-Example: declared CD PCM excludes the Hi-Res bit-depth and sample-rate rules.
-A valid file may score 100 with 40/65 = 61.54% coverage; **25 weighted points of
-lossy-source history remain unresolved**. This is not 100% authenticity. A lossy
-transcode with a cutoff can also have 100 on the assessed subset while its source
-history remains REVIEW. The UI displays coverage, the review flag and limitations
-next to the score. Raise the coverage gate to 0.8 or 1.0 for workflows that should
-withhold these numbers. With present detectors, many Hi-Res files correctly get
-N/A rather than an invented certainty.
+FFmpeg decodes the first audio stream to signed 32-bit integer PCM (or f64 for floating-point streams). The engine hashes decoded PCM, counts frames, measures decode errors, and checks whether the full file was decoded.
 
-Bands are configurable: ≥90 no significant issue detected in assessed checks;
-≥75 minor concerns; ≥50 suspicious/review; <50 significant mismatch/defects.
-An unresolved review is appended to a numeric band. These are provisional and
-not calibrated probabilities.
+For FLAC in non-FAST modes, `flac --test --silent` verifies frames, CRC, and STREAMINFO MD5. Decode errors, frame errors, MD5 errors, or sample count mismatches are critical integrity failures. Missing MD5 is unverified, not a failure. A failed independent FLAC test remains a critical failure even if the FFmpeg decode hits a resource error.
 
-## What is measured and what can deduct points
+### Bit depth
 
-| Rule | Actual evidence | Initial deductions / abstention |
-|---|---|---|
-| Integrity | ffprobe readability; full native decode; official `flac -t` frame/CRC/STREAMINFO MD5; decoded sample count versus FLAC total_samples | Confirmed decode/frame/MD5/count errors deduct 100% of category and are independently critical. Tool failures, resource limits and partial decode abstain. Missing/zero MD5 is not a mismatch. Full FFmpeg decode remains useful when optional FLAC verification is unavailable; checksum stays false/unverified. |
-| Metadata | Actual demuxer/codec/header versus file extension and optional user expectations | Explicit claim mismatch: 100% of category; extension/header mismatch without external claims: 50%. Multiple audio streams flag REVIEW; only stream `a:0` is measured. No penalty simply for a correctly declared lossy codec. |
-| Lossy history | Per-channel PSD sections, cutoff/transition measurements; optional pinned flaccheck evidence | **No penalties enabled.** Spectral observations are one correlated family. MDCT, pre-echo and other artifact evidence from flaccheck remains experimental pending independent real-music validation. A cutoff alone can only trigger REVIEW. No exact source codec/bitrate is asserted. Absence of artifacts is INCONCLUSIVE. |
-| Bit depth | Exact signed integer native PCM reductions across every decoded sample/channel, low-bit utilization, active sample counts | Exact ≥8 zero low bits for 24-bit PCM (or corresponding ≤16-bit utilization in 32-bit PCM), enough active samples in every channel, RMS >−70 dBFS and complete error-free decoding: deduct 80% of category. Silence/very low level/partial decode/float precision abstain. A single nonzero low sample prevents the exact-padding deduction. Full low-bit utilization establishes usage only; it does not prove native recording resolution. |
-| Sample-rate history | Observed bandwidth and marked native-rate/channel spectral transition regions, across configured sections | **No penalties enabled.** Declared rates ≤48 kHz are not required to be Hi-Res. Higher rates with bandwidth limits return REVIEW. Suspected original rate remains null, including 22 kHz bandwidth in a 96/192 kHz file; low-pass mastering can look identical. |
-| Signal defects | Full-scale sample and same-sign plateau run counts; NaN/Inf; DC; silence/dropout regions; discontinuity candidates | ≥3 consecutive same-sign full-scale samples: 50% of category (confirmed digital rail plateau, consistent with clipping; intentional square waves can also do this). NaN/Inf: 100%. Use maximum severity within category, not additive correlated penalties. DC >0.01, silence and channel dropouts are REVIEW-only. No automatic deductions for loudness, low DR, true-peak overs or absence of ultrasonics. |
+For integer PCM, the engine tracks which bits are ever nonzero per channel across the whole decoded file. It also tracks active sample counts, RMS level, and LSB nonzero percentage.
 
-Padding identifies observed sample representation, not dishonesty or recording
-history. Dither/noise can populate all low bits without restoring any source
-detail. Effective utilization is not a measured analog noise floor. The
-suspected_source_bit_depth is only an observed supported upper bound in the exact
-padding case; it does not prove that a particular recording once existed at that
-depth. Opposite-polarity channels are never downmixed for forensic measurements.
+If declared depth is above 16 bits, there are enough active samples in every channel, RMS is above -70 dBFS, decode is complete and error-free, and all low bits of a channel are always zero, the bit-depth rule marks padding and deducts 80% of the bit-depth category weight.
 
-## Mastering diagnostics
+- 24-bit file with 8 low bits always zero -> `FAKE_HIRES_PADDING`.
+- A single nonzero low-bit sample prevents the padding verdict.
+- Silence, very low level, partial decode, and floating-point storage abstain.
+- Dither can fill low bits without adding real resolution; full bit usage does not prove native recording depth.
 
-A streaming native-rate/channel PCM pass measures sample peak, RMS, DC, crest
-factor, stereo RMS balance, invalid/full-scale samples, quiet-block RMS, silence
-and potential channel anomalies. Quiet-block RMS (10th percentile of bounded
-block measurements) includes musical content and is **not** the original noise
-floor. The first at most 200,000 processing blocks are retained for that statistic.
-Silence is reported as regions of blocks below −80 dBFS for at least 0.5 seconds;
-channel dropout and large discontinuity candidates require listening/context,
-not a claim that mastering is wrong. Opposite-polarity or intentionally silent
-channels are not automatically penalized.
+### Spectral screening
 
-LUFS/LRA/true peak use FFmpeg's EBU R128 / ITU-R BS.1770 filter with true-peak
-oversampling, in a second full filtered pass. No replacement numbers are emitted
-if unavailable. Very short or silent inputs may not have meaningful gated
-loudness. DR is explicitly a **DR estimate**: per-channel peak minus RMS of the
-loudest 20% of complete 3-second blocks, averaged across channels. It is not
-certified TT DR or a listening-quality verdict. No complete block means null.
-Estimates are not written to tags as official TT DR values.
+The engine takes 1-second PSD sections distributed across the file. Each section uses a 4096-sample Hann window at the native sample rate and per-channel FFT.
 
-## Spectral visualization and scan modes
+For each section and channel it records:
 
-FAST decodes at most the first 20 seconds, measures initial screening, skips
-full FLAC verification/EBU R128/flaccheck and is always preliminary. BALANCED
-fully decodes, checks FLAC, measures loudness and screens up to six distributed
-one-second regions. Only DEEP uses optional flaccheck `max`, with 24 PSD regions;
-BALANCED avoids this experimental full-file buffer and additional decode.
-All channels are kept; native sample rate is preserved. The PSD uses a Hann
-window, 4096 samples, a relative −75 dB occupied-bandwidth floor and a configurable
-transition screen (initially 2 kHz, ≥25 dB drop). These thresholds are experimental,
-not codec fingerprints. A 128-band visualization shows measured sections with
-actual timestamps and marked spectral boundaries. It does not interpolate over
-unmeasured parts. The original FFmpeg spectrogram remains available separately.
+- occupied bandwidth above a -75 dB relative floor
+- spectral boundary where left side is active above -60 dB, right side drops below -60 dB, and drop is at least 25 dB over a 2 kHz transition window
+- boundary search from 14 kHz to just below Nyquist in 250 Hz steps
+- 128-band coarse power profile
 
-Entire-file integer-bit and integrity coverage does not mean entire-file spectral
-coverage. Short mixed-source segments outside selected regions can be missed;
-DEEP improves temporal sampling without guaranteeing detection. Spectral images,
-aliases and source-identifying resampling signatures are not claimed. No validated
-standalone pre-echo/MDCT classifier is implemented in this application.
+For lossless files, a marked boundary is evidence for `REVIEW` on the lossy-transcode rule. No lossy codec or bitrate is guessed and no lossy penalty is applied from spectral evidence alone. Optional flaccheck evidence remains experimental and never changes the score.
 
-## Claims and reference comparison
+### Sample rate and upscaling
 
-Container assertions, optional seller/user expectations and measurements are
-separate fields. Expectations accept codec, container, rate, bit depth, lossless,
-source label and release. They are claims, not facts. The optional reference is
-user-trusted, not independently authenticated. Reference-assisted comparison
-hashes full native-rate/channel decoded samples as canonical little-endian f64
-PCM (exactly represents decoded ≤32-bit integer samples); it does not resample,
-normalize gain, align delays or compare perceptual fingerprints. Equal PCM at
-equal rate/channel count means equality to **that reference**. A mismatch can
-also arise from gain, delay or different mastering. Neither result authenticates
-the reference's provenance. Reference analysis never increases source-history
-score coverage and does not automatically remove other warnings.
+For files at or below 48 kHz, the sample-rate rule is `NOT_APPLICABLE`.
 
-## Jobs, cache and safeguards
+For files above 48 kHz, marked spectral boundaries below container Nyquist minus 1.5 kHz are collected. If at least one boundary exists:
 
-`core/audio_scoring/` separates measurement, rules, subprocess IO, service and API.
-SQLite stores per-result cache, persistent job state and incremental rows. Content
-SHA-256 is recomputed before lookup; cache keys include mode, claims, reference
-content hash, detector versions, full config and an engine source digest. Changed
-bytes, engine/rules/config/reference versions invalidate it. Stat/ctime checks
-reject files changed during hashing/analysis. Legacy verdicts without current
-engine/rules/file signatures are not reused as forensic evidence.
+- median boundary cutoff is computed
+- peak drop is computed
+- source rate family is estimated by cutoff:
+  - <= 26.5 kHz -> 44.1 kHz
+  - <= 29 kHz -> 48 kHz
+  - <= 51 kHz -> 88.2 kHz
+  - <= 56 kHz -> 96 kHz
+  - <= 98 kHz -> 176.4 kHz
+  - <= 105 kHz -> 192 kHz
+- if peak drop is at least 40 dB, the sample-rate rule is `SUSPECT`, evidence code `UPSAMPLING_SUSPECTED`, and 90% of the sample-rate weight is deducted
+- weaker boundaries stay `REVIEW` without penalty
 
-Use one application worker (the repository's default). Up to four simultaneous
-file analyses share a process-wide semaphore, with configurable per-job concurrency
-1–4 and at most eight active scans. Enumeration and submission are bounded at
-100,000 files/job, 50 GiB/file, six hours/file, 384 kHz and eight channels. Each
-subprocess has a watchdog (initially 1800 seconds), bounded output/error queues and
-one decoder/filter thread. On POSIX a fresh process sets a 2 GiB address-space
-limit without unsafe threaded preexec hooks. On Windows, portable IO/runtime
-limits still work, but OS-enforced process memory limits are not implemented;
-Windows is not runtime-validated by this release. flaccheck is skipped when its
-estimated full PCM buffer exceeds 256 MiB or duration is unknown.
+This detects common upscaled files: for example, 44.1 kHz CD audio resampled to 96 or 192 kHz shows a strong boundary around 22-25 kHz while the container claims 96/192 kHz. The verdict is still a suspicion: a genuinely band-limited master can produce a similar spectrum. The UI shows the cutoff, drop, and estimated source rate so the user can judge.
 
-The queue submits only the configured number of futures at once. Cancellation
-kills active subprocesses and stops hashing/enumeration; completed rows survive.
-Restart marks unfinished jobs INTERRUPTED, with explicit rescan, rather than
-silently claiming they completed. Each completed result can be fetched immediately
-or exported as JSON, JSONL or CSV (formula-leading cells are escaped). Exports
-snapshot the completed row count. Neither queue nor cache is a multi-host service;
-results and cache require normal local filesystem access protection.
+### Signal defects
 
-All API paths, references and folder roots resolve inside HIRES_VAULT_DIR;
-symlink escapes, nonregular files and unsupported extensions are rejected.
-Directory symlinks are not traversed. Executable names are fixed and supplied
-argument arrays are never passed to a shell. Decoder protocol and demuxer
-whitelists reject playlists/network inputs. These limits do not sandbox an
-upstream codec vulnerability; keep binaries patched. Logs use short file hashes
-and status, not personal full paths. Results intentionally include a basename and
-relative path for the local UI; exports can contain personal source/release labels.
+The engine measures per-channel DC offset, full-scale sample counts, longest consecutive full-scale runs, invalid float samples, silence regions, channel dropouts, and discontinuity candidates.
 
-Existing playback, gapless, ReplayGain tagging and fingerprint tools remain
-separate. Missing rsgain no longer hides the rest of an audit, but ReplayGain tag
-writing fails rather than saving a fabricated gain. Existing explicit tag and
-vault-management actions still require the user's click; a scoring job never
-calls them. DSD noise diagnostics remain outside the score and no longer assert
-native SACD/PCM provenance. Legacy HIRES_VERIFIED tags are written UNVERIFIED when
-new diagnostics are explicitly saved: format grouping cannot verify provenance.
+- NaN/Inf samples -> `FAIL`, 100% signal-defect weight deduction.
+- At least 3 consecutive same-sign full-scale samples -> `SUSPECT`, 50% deduction (digital clipping plateau, though intentional synthetic waves can look similar).
+- DC offset above 0.01, silence regions, dropouts, discontinuities -> `REVIEW` without automatic penalty.
+- Loudness, DR, and true peak do not deduct points.
+
+### Mastering diagnostics
+
+These are stored as separate diagnostics, not score penalties:
+
+- EBU R128 integrated LUFS, LRA, true peak from `ffmpeg -af ebur128=peak=true`
+- sample peak, RMS, crest factor, stereo balance
+- DR estimate: per-channel peak minus RMS of the loudest 20% of complete 3-second blocks, averaged across channels. This is not certified TT DR.
+- quiet-block RMS (10th percentile) includes musical content and is not a recording noise floor.
+
+### Reference comparison
+
+An optional user-supplied reference file is compared by SHA-256 of full decoded native-rate/channel f64 PCM. No alignment, gain matching, or resampling is applied. Equal PCM means equality to that reference; it does not authenticate the reference's own history.
+
+## Score and coverage
+
+Category weights in `rules.v1.json`:
+
+| Category | Weight |
+| --- | ---: |
+| Integrity | 20 |
+| Metadata | 10 |
+| Lossy transcode | 25 |
+| Bit depth | 15 |
+| Sample rate | 20 |
+| Signal defects | 10 |
+
+For each assessed category: `contribution = weight * (1 - penalty_fraction)`.
+
+- `coverage = assessed_weight / applicable_weight`
+- `score = 100 * sum(contributions) / assessed_weight` when coverage >= 0.6 and mode is not FAST; otherwise `score` is null.
+- `NOT_APPLICABLE` categories leave the denominator.
+- `INCONCLUSIVE` and unresolved `REVIEW` categories stay in the denominator but contribute no points or penalty.
+- Critical integrity failure sets verdict `INTEGRITY_FAIL`, forces score 0 if a numeric score exists, and is always displayed independently.
+- `assessment_confidence` is `LOW` when score is null or coverage < 0.8, otherwise `MEDIUM`.
+
+Metadata rule checks declared user expectations (codec, container, sample rate, bit depth, lossless) and extension/header mismatches. Explicit claim mismatch deducts 100% of the metadata weight; extension/header mismatch deducts 50%. Multiple audio streams flag REVIEW; only the first audio stream is measured.
+
+## Quality verdict classification
+
+`classify.py` turns the result into one verdict for the library and quality views. The classifier does not add new measurements.
+
+| Code | Group | Meaning | Tone |
+| --- | --- | --- | --- |
+| `INTEGRITY_FAIL` | corrupt | Decode, FLAC frame/MD5, or sample count failure. | danger |
+| `LOSSY` | lossy | Lossy codec container (`mp3`, `aac`, `vorbis`, `opus`, `wma*`, `ac3`/`eac3`). | warn |
+| `DSD_UNVERIFIED` | hires | DSD format; source not verified. | ok |
+| `FAKE_HIRES_PADDING` | fake | >16-bit claim with exact low-bit zero padding. | danger |
+| `FAKE_HIRES_UPSAMPLED` | fake | High-rate lossless file with strong early spectral cutoff; includes estimated source rate. | danger |
+| `HIRES_OK` | hires | Hi-Res format with no padding or upscale evidence in measured sections. | ok |
+| `HIRES_SPECTRAL_REVIEW` | review | Hi-Res format with a spectral cutoff but no strong upscale match. | warn |
+| `LOSSLESS_SPECTRAL_REVIEW` | review | Lossless 16/44.1 with a spectral cutoff (may be low-pass mastering or lossy source). | warn |
+| `CD_LOSSLESS` | lossless | Lossless at 16-bit/<=48 kHz with no spectral warning. | ok |
+| `PRELIMINARY` | review | FAST mode result. | muted |
+| `INSUFFICIENT_EVIDENCE` | review | Score unavailable or verdict inconclusive. | muted |
+| `UNKNOWN` | review | Unreadable or unknown codec. | muted |
+
+`quality.confidence` describes the strength of the verdict: `HIGH` for exact padding or a strong >=40 dB spectral boundary, otherwise `MEDIUM` or `LOW`. `assessment_confidence` describes score coverage. They are separate fields.
+
+## Caching and jobs
+
+`AnalysisService` stores:
+
+- `analysis_cache`: keyed by SHA-256 of file content, suffix, reference hash, config, tool versions, engine signature, mode, and claims.
+- `analysis_files`: latest canonical result per relative file path.
+- `scoring_jobs` and `scoring_results`: job state, options, progress, per-file results, and errors.
+
+Jobs run in background threads with bounded concurrency (1-4), cancellation, resume, retry-errors, progress rows, and export as JSON, JSONL, or CSV. Restart marks unfinished jobs `INTERRUPTED`. Files changed during analysis are rejected. A failing or unavailable tool does not create a fake result.
+
+## Limits
+
+- Synthetic tests verify behavior on generated signals, not real-world music provenance accuracy.
+- Spectral sections sample part of the timeline in BALANCED; short anomalies between sections can be missed. DEEP samples more sections but does not guarantee coverage.
+- A spectral boundary can come from mastering or instruments, not only upscaling or lossy encoding.
+- Missing ultrasonic energy alone is not used as proof of upscaling; the engine requires a clear boundary.
+- Limits per file: 50 GiB, 6 hours, 384 kHz, 8 channels, 1800 s timeout. Jobs are capped at 100,000 files and 8 active jobs.

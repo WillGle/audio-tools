@@ -1,0 +1,111 @@
+# Library and organizer
+
+## Library scan and album grouping
+
+`core/library.py` builds the library snapshot from file tags using mutagen. It does not run ffprobe per file, so opening the library stays fast.
+
+For each audio file it reads:
+
+- `title`, `artist`, `albumartist`, `album`, `tracknumber`, `discnumber`, `date`/`year`
+- format fields from mutagen info: codec, sample rate, bit depth, channels, duration
+- file size and timestamps
+
+Album artist resolution (`_resolve_album_artists` in `core/organizer.py`, shared by library and organizer):
+
+1. If tracks have one explicit `ALBUMARTIST` value, every track in that album uses it. A track missing `ALBUMARTIST` joins the same album.
+2. If an album title is reused by tracks with multiple different explicit `ALBUMARTIST` values, each release stays separate and uses its own album artist.
+3. If no track has `ALBUMARTIST`:
+   - all tracks share one artist -> use that artist
+   - tracks have different artists -> use `Various Artists`
+   - no artist info -> leave empty until fallback (`Unknown Artist`)
+4. Album grouping keys on the normalized album title only. Missing or inconsistent year tags do not split one album.
+
+Tracks with no album tag are grouped under `Singles` for their artist.
+
+Albums receive a stable short ID from album artist and album title. Each album also gets `cover_track` when a standard cover image exists in the track folder (`cover.jpg`, `folder.jpg`, `front.png`, `AlbumArt.jpg`, etc.). The API serves it through `/api/cover`.
+
+Quality results from `audio_scoring.sqlite` are attached only when engine signature, rule version, and file stats still match. Tracks without a current result are shown as `Chưa kiểm tra`.
+
+## Organizer destination layout
+
+```text
+<AlbumArtist>/<Album>/<Track> - <Title>.<ext>
+```
+
+- Missing album -> `Singles`.
+- Missing title or artist -> item stays `REVIEW` and is not moved.
+- `ALBUMARTIST` fallback follows the same rules as library grouping.
+- Filename pattern default: `{track} - {title}`.
+- Supported fields: `{track}`, `{title}`, `{artist}`, `{album}`, `{disc}`. `{title}` is required. No path separators or extra format specs.
+- Track and disc numbers are zero-padded to two digits.
+- Disc 2 or higher adds `D02 - ` automatically when `{disc}` is not in the pattern.
+- Proposed filenames longer than 255 UTF-8 bytes are rejected.
+
+## Preview and edit
+
+`POST /api/organize/preview` scans the selected folder or the whole vault and builds a plan saved in `metadata_organize_plan.json`.
+
+Each item contains:
+
+- original path, destination path
+- title, artist, album artist, album, track, disc, year
+- status and reason
+- source file stamp (`size`, `mtime_ns`, `ino`)
+
+Status values:
+
+| Status | Meaning |
+| --- | --- |
+| `READY` | Destination differs and no conflict. |
+| `UNCHANGED` | File is already at the proposed path. |
+| `REVIEW` | Missing metadata or invalid path; file stays unchanged. |
+| `CONFLICT` | Destination exists on disk, or multiple items share a destination path. |
+
+`POST /api/organize/edit` lets the user change the filename for one item. The folder part stays fixed, the extension must stay the same, and the source file stamp must still match. The plan is refreshed and conflicts are checked again.
+
+The UI groups plan items by album artist and album so collaboration albums are visible as one group.
+
+## Apply and rollback
+
+`POST /api/organize/apply`:
+
+1. Loads the saved plan by `plan_id`.
+2. Rechecks source file stamps and destination conflicts for every `READY` item.
+3. Calls `execute_tiering(..., mode='move', rollback_name='.metadata_organize_rollback.json')`.
+4. The move helper writes a journal entry (`original`, `moved_to`) before each `shutil.move` and refuses to overwrite an existing destination.
+5. After moves, saved quality results are remapped from old to new relative paths with updated file stats and filename.
+6. Clears the plan and invalidates the library snapshot.
+7. Requests one Navidrome scan if configured.
+
+`POST /api/organize/rollback` reads the journal before rollback, restores files in reverse order without overwriting, remaps quality results back to original paths, clears the plan, invalidates the library snapshot, and requests one Navidrome scan.
+
+Errors are collected per item. Partial success keeps local changes and the journal entries for files that could not be restored or moved.
+
+Limitations:
+
+- Sidecar files such as cover images, CUE sheets, logs, and playlists are not moved or deleted.
+- Empty folders are left in place.
+- Moving a file changes its path and ctime; the quality result is remapped in the database, but any external tool keyed by old path will not know the new path.
+
+## CLI
+
+`organize_library.py` uses the same plan and move helpers:
+
+```bash
+python organize_library.py --dry-run /path/to/vault
+python organize_library.py --execute /path/to/vault
+python organize_library.py --rollback /path/to/vault
+python organize_library.py --format "{title}" /path/to/vault
+```
+
+The CLI prints status counts and changes. `--execute` only moves `READY` items.
+
+## Duplicates
+
+The library view has an **Album / Bài trùng** toggle. `GET /api/duplicates` runs `core/dedup.py`, which finds:
+
+- byte-identical files by size, 4 KB header hash, and full MD5
+- same filename in different folders
+- metadata clusters with normalized title, artist, and duration heuristics, plus Chromaprint similarity when `fpcalc` is available
+
+Byte-duplicate archival is verified: the app rechecks SHA-256 against the kept copy, refuses to archive the last copy of a group, journals the move before touching the file, and stores archived files under `_Duplicates_Archive/<id>/...`. Restore verifies hashes and refuses to overwrite existing files. Other duplicate groups are review candidates and cannot be auto-archived. Decisions (`keep_both`, `different_edition`, `ignore`) are stored in `duplicate_review.sqlite` and tied to vault, group membership, and file stamps, so changed groups need a new decision.
