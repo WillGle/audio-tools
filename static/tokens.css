@@ -40,8 +40,8 @@
   --status-neutral-fg: #475467;
   --status-neutral-border: #d8dbe0;
 
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, "Noto Sans", "Noto Sans Vietnamese", "DejaVu Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Cascadia Mono", ui-monospace, SFMono-Regular, Consolas, "DejaVu Sans Mono", "Noto Sans Mono", Menlo, monospace;
 
   --text-xs: 12px;
   --text-sm: 14px;

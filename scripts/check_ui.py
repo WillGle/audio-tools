@@ -45,6 +45,12 @@ def main():
         raise SystemExit('Thiếu bộ token dark mode trong tokens.css')
     if re.search(r'#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(', style):
         raise SystemExit('style.css chứa màu hard-code; chỉ dùng token trong tokens.css')
+    for font in ('Segoe UI', 'Noto Sans', 'DejaVu Sans'):
+        if font not in tokens:
+            raise SystemExit(f'Thiếu font hỗ trợ tiếng Việt trong tokens.css: {font}')
+    path_box = re.search(r'\.path-item\s*\{[^}]*\}', style, re.S)
+    if not path_box or 'font-family: var(--font-sans)' not in path_box.group(0):
+        raise SystemExit('.path-item phải dùng font sans để hiển thị tiếng Việt đúng')
 
     print('UI checks passed: HTML hợp lệ, token UI3 đầy đủ, không hard-code màu trong style.css.')
 
