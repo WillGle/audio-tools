@@ -576,6 +576,7 @@ function render() {
   const shell = $('#app-shell');
   const albumFocus = state.view === 'library' && Boolean(state.albumId);
   shell.classList.toggle('focus-mode', albumFocus);
+  shell.classList.toggle('drawer-open', Boolean(state.trackPath));
   const view = $('#view');
   if (!view) return;
   if (state.view === 'quality') renderQualityView();
@@ -598,7 +599,6 @@ function renderFatal(error) {
 }
 
 function setView(view) {
-  closeDrawer();
   state.view = view;
   state.albumId = null;
   document.title = view === 'quality' ? 'Kiểm tra chất lượng · Audio Tools'
@@ -1374,7 +1374,8 @@ function openTrack(path) {
   state.drawerTab = 'overview';
   state.auditData = null;
   state.auditError = null;
-  $('#drawer-backdrop').hidden = false;
+  const shell = $('#app-shell');
+  if (shell) shell.classList.add('drawer-open');
   $('#track-drawer').hidden = false;
   renderDrawer();
   loadTrackDetail(path);
@@ -1389,8 +1390,6 @@ async function loadTrackDetail(path) {
     if (fresh) detail.track = fresh;
     state.drawerLoading = false;
     renderDrawer();
-    const close = $('#track-drawer [data-action="close-drawer"]');
-    if (close) close.focus();
   } catch (e) {
     if (state.trackPath !== path) return;
     state.drawerError = e.message;
@@ -1400,9 +1399,10 @@ async function loadTrackDetail(path) {
 }
 
 function closeDrawer() {
-  if (!state.trackPath && $('#track-drawer').hidden) return;
-  $('#track-drawer').hidden = true;
-  $('#drawer-backdrop').hidden = true;
+  const drawer = $('#track-drawer');
+  if (!state.trackPath && drawer.hidden) return;
+  const restoreFocus = Boolean(drawer.contains(document.activeElement));
+  drawer.hidden = true;
   const audio = $('#track-drawer audio');
   if (audio) audio.pause();
   state.trackPath = null;
@@ -1411,7 +1411,9 @@ function closeDrawer() {
   state.drawerLoading = false;
   state.auditData = null;
   state.auditError = null;
-  if (state.lastFocusEl && document.contains(state.lastFocusEl)) {
+  const shell = $('#app-shell');
+  if (shell) shell.classList.remove('drawer-open');
+  if (restoreFocus && state.lastFocusEl && document.contains(state.lastFocusEl)) {
     try { state.lastFocusEl.focus(); } catch (e) {}
   }
   state.lastFocusEl = null;
@@ -1996,32 +1998,17 @@ function bindEvents() {
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && state.trackPath) {
+    const target = event.target;
+    const editing = Boolean(target && (target.matches('input, textarea, select') || target.isContentEditable));
+    if (event.key === 'Escape' && state.trackPath && !editing) {
       event.preventDefault();
       closeDrawer();
       return;
     }
-    const target = event.target;
     if ((event.key === 'Enter' || event.key === ' ') && target && target.matches && target.matches('[data-track-path]')) {
       event.preventDefault();
       openTrack(target.dataset.trackPath);
       return;
-    }
-    if (event.key === 'Tab' && state.trackPath) {
-      const drawer = $('#track-drawer');
-      if (!drawer) return;
-      const focusables = $$('button, a[href], audio[controls], input, select, textarea, [tabindex]:not([tabindex="-1"])', drawer)
-        .filter((node) => !node.disabled && node.offsetParent !== null);
-      if (!focusables.length) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
     }
   });
 
@@ -2101,8 +2088,6 @@ function bindEvents() {
       window.scrollTo(0, state.libraryScroll || 0);
     }
   });
-
-  $('#drawer-backdrop').addEventListener('click', closeDrawer);
 }
 
 async function init() {

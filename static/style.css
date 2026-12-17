@@ -1361,14 +1361,7 @@ p {
   min-width: min(100%, var(--layout-field-min));
 }
 
-/* Track drawer */
-.drawer-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-overlay);
-  background: var(--overlay);
-}
-
+/* Track drawer: non-modal side panel, docked beside content on wide screens. */
 .track-drawer {
   position: fixed;
   top: 0;
@@ -1384,6 +1377,34 @@ p {
   background: var(--paper);
   border-left: 1px solid var(--line);
   box-shadow: var(--shadow);
+}
+
+@media (min-width: 1280px) {
+  .app-shell.drawer-open {
+    padding-right: var(--layout-drawer);
+  }
+
+  .app-shell.drawer-open ~ .toast-stack {
+    right: calc(var(--layout-drawer) + var(--space-4));
+  }
+}
+
+@media (min-width: 1280px) and (max-width: 1359px) {
+  .app-shell.drawer-open .topbar-link {
+    width: var(--control-height);
+    padding: 0;
+  }
+
+  .app-shell.drawer-open .topbar-link span,
+  .app-shell.drawer-open .navidrome-pill-text {
+    display: none;
+  }
+
+  .app-shell.drawer-open .navidrome-pill {
+    width: var(--control-height);
+    padding: 0;
+    justify-content: center;
+  }
 }
 
 .drawer-head {
@@ -1776,8 +1797,6 @@ p {
   }
 
   .track-drawer {
-    width: 100vw;
-    border-left: 0;
     padding: var(--space-4);
   }
 
@@ -1788,6 +1807,11 @@ p {
 }
 
 @media (max-width: 520px) {
+  .track-drawer {
+    width: 100vw;
+    border-left: 0;
+  }
+
   .page-head {
     flex-direction: column;
     align-items: stretch;

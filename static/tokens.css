@@ -15,7 +15,6 @@
   --line: #dfe3e8;
   --interactive-border: #98a2b3;
   --focus-ring: #2563eb;
-  --overlay: #10182866;
 
   --accent: #1d4ed8;
   --primary-background: #2563eb;
@@ -108,7 +107,6 @@
   --z-content: 1;
   --z-raised: 2;
   --z-sticky: 10;
-  --z-overlay: 30;
   --z-modal: 31;
   --z-menu: 60;
 }
@@ -125,7 +123,6 @@
   --line: #3a3a40;
   --interactive-border: #71717a;
   --focus-ring: #60a5fa;
-  --overlay: #000000a6;
 
   --accent: #93c5fd;
   --primary-background: #2563eb;
