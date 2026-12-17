@@ -1,0 +1,40 @@
+# Homelab stack: Audio Tools + Navidrome dùng chung thư mục nhạc.
+# Đổi MUSIC_DIR sang đường dẫn thư viện nhạc thật trên máy host.
+services:
+  audio-tools:
+    build: .
+    container_name: audio-tools
+    restart: unless-stopped
+    environment:
+      HIRES_VAULT_DIR: /music
+      AUDIO_TOOLS_CACHE_DIR: /cache
+      HOST: 0.0.0.0
+      PORT: 5050
+    volumes:
+      - ${MUSIC_DIR:-./music}:/music
+      - audio-tools-cache:/cache
+    ports:
+      - "5050:5050"
+    depends_on:
+      - navidrome
+
+  # Có thể bỏ service này (và bỏ depends_on ở trên) nếu bạn đã chạy Navidrome riêng.
+  # Nếu chạy riêng, trỏ URL Navidrome trong Cài đặt tới máy chủ đó và mount
+  # cùng một thư mục nhạc (có thể khác đường dẫn mount giữa hai container).
+  navidrome:
+    image: deluan/navidrome:latest
+    container_name: navidrome
+    restart: unless-stopped
+    environment:
+      ND_MUSICFOLDER: /music
+      ND_DATAFOLDER: /data
+      ND_PORT: 4533
+    volumes:
+      - ${MUSIC_DIR:-./music}:/music
+      - navidrome-data:/data
+    ports:
+      - "4533:4533"
+
+volumes:
+  audio-tools-cache:
+  navidrome-data:

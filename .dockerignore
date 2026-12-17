@@ -1,0 +1,11 @@
+.git
+.gitignore
+.venv
+cache
+__pycache__
+.pytest_cache
+tests
+docs
+organize_plan.json
+*.md
+*.pyc

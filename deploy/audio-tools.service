@@ -1,0 +1,19 @@
+[Unit]
+Description=Audio Tools (kiem tra chat luong + sap xep nhac cho Navidrome)
+After=network-online.target navidrome.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=audio-tools
+Group=audio-tools
+WorkingDirectory=/opt/audio-tools
+EnvironmentFile=-/etc/audio-tools/env
+ExecStart=/usr/bin/env bash /opt/audio-tools/start.sh
+Restart=always
+RestartSec=5
+# Thu muc nhac va cache phai ghi duoc; khong can quyen root.
+ReadWritePaths=/srv/music /var/lib/audio-tools
+
+[Install]
+WantedBy=multi-user.target
