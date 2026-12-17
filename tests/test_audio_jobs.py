@@ -124,15 +124,11 @@ def test_legacy_audit_keeps_measurements_when_optional_gain_tool_missing(audio_l
     assert audit['gapless']
 
 
-def test_dashboard_keeps_dsd_grouping(tmp_path, monkeypatch):
-    monkeypatch.setenv('AUDIO_TOOLS_CACHE_DIR', str(tmp_path/'cache'))
-    import app
-    monkeypatch.setattr(app, 'ROOT_DIR', tmp_path)
-    monkeypatch.setattr(app, 'cached_by_path', lambda *args: {})
-    for name, codec in [('native.dsf', 'dsd_lsbf'), ('fallback.dff', 'unknown')]:
-        (tmp_path/name).touch()
-        monkeypatch.setattr('organize_library.process_file_metadata', lambda *args: {
-            'metadata_available': True, 'sr': 2822400, 'codec': codec,
-            'tier': '01_HiRes_Master', 'bits': 1, 'title': '', 'artist': '', 'album': ''})
-        item = next(item for item in app.library_items() if item['original_path'] == name)
-        assert item['verdict'] == 'DSD_SOURCE_UNVERIFIED'
+def test_library_keeps_dsd_grouping(tmp_path):
+    from core.library import scan_library
+    for name in ['native.dsf', 'fallback.dff']:
+        (tmp_path / name).write_bytes(b'')
+    snapshot = scan_library(tmp_path)
+    assert len(snapshot['tracks']) == 2
+    assert all(track['format_class'] == 'dsd' for track in snapshot['tracks'])
+    assert all('DSD' in track['format_label'] for track in snapshot['tracks'])

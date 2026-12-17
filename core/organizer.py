@@ -1,6 +1,16 @@
-"""Plan metadata-based moves without guessing missing titles from filenames."""
-import os
+"""Album-centric metadata organization.
+
+Albums are grouped by ALBUMARTIST (falling back to a shared artist when all
+tracks agree, otherwise Various Artists) so a collaboration album is never
+scattered across per-track artist folders.  Destination layout:
+
+    <AlbumArtist>/<Album>/<Track> - <Title>.<ext>
+
+Files are only moved after preview/confirmation; every move is journaled for
+rollback.
+"""
 from collections import Counter
+import os
 from pathlib import Path
 from string import Formatter
 
@@ -11,6 +21,7 @@ from core.vault_tiering import AUDIO_EXTENSIONS, clean_name
 
 ROLLBACK_NAME = '.metadata_organize_rollback.json'
 DEFAULT_FILENAME_FORMAT = '{track} - {title}'
+IGNORED_DIRS = {'_Duplicates_Archive', '_Vault_3_Tier_Symlinks'}
 
 
 def validate_filename_format(pattern):
@@ -35,63 +46,178 @@ def file_stamp(path):
     return [stat.st_size, stat.st_mtime_ns, stat.st_ino]
 
 
+def _tag(audio, key):
+    try:
+        values = audio.get(key, [])
+    except Exception:
+        return ''
+    if not values:
+        return ''
+    return str(values[0]).strip()
+
+
+def _read_metadata(path):
+    audio = mutagen.File(path, easy=True)
+    if audio is None:
+        raise ValueError('Không đọc được metadata định dạng này')
+    title = _tag(audio, 'title')
+    artist = _tag(audio, 'artist')
+    albumartist = _tag(audio, 'albumartist')
+    album = _tag(audio, 'album')
+    track = _tag(audio, 'tracknumber').split('/')[0]
+    disc = _tag(audio, 'discnumber').split('/')[0]
+    date = _tag(audio, 'date') or _tag(audio, 'year')
+    year = date[:4] if len(date) >= 4 and date[:4].isdigit() else ''
+    return {
+        'title': title,
+        'artist': artist,
+        'albumartist': albumartist,
+        'album': album,
+        'track': track,
+        'disc': disc,
+        'year': year,
+    }
+
+
+def _album_key(item):
+    # Year tags are often missing/inconsistent between tracks of one album;
+    # keying on the album name keeps a collaboration album together.
+    album = ' '.join(item['album'].split())
+    if not album:
+        return None
+    return album.casefold()
+
+
+def _resolve_album_artists(items):
+    """Return one stable album artist per item (list aligned with items).
+
+    Explicit ALBUMARTIST always wins.  Without it: one shared artist stays
+    that artist; several artists make the album a Various Artists release
+    instead of splitting it per track artist.  When an album title is reused
+    by different explicit album artists they stay separate releases.
+    """
+    resolved = [item.get('albumartist') or item.get('artist') or '' for item in items]
+    groups = {}
+    for index, item in enumerate(items):
+        key = _album_key(item)
+        if key is not None:
+            groups.setdefault(key, []).append(index)
+    for indices in groups.values():
+        group_items = [items[i] for i in indices]
+        explicit = Counter(item['albumartist'] for item in group_items if item['albumartist'])
+        if len(explicit) == 1:
+            album_artist = next(iter(explicit))
+            for i in indices:
+                resolved[i] = album_artist
+            continue
+        if len(explicit) > 1:
+            # Distinct explicit album artists: keep each release separate.
+            fallback = _shared_artist(group_items)
+            for i in indices:
+                item = items[i]
+                resolved[i] = item['albumartist'] or (item['artist'] if _shared_artist(group_items) else fallback)
+            continue
+        resolved_artist = _shared_artist(group_items)
+        for i in indices:
+            resolved[i] = resolved_artist
+    return resolved
+
+
+def _shared_artist(group_items):
+    distinct = {}
+    for item in group_items:
+        if item['artist']:
+            distinct.setdefault(item['artist'].casefold(), item['artist'])
+    if len(distinct) == 1:
+        return next(iter(distinct.values()))
+    if len(distinct) > 1:
+        return 'Various Artists'
+    return ''
+
+
 def metadata_plan(root, folder='', filename_format=DEFAULT_FILENAME_FORMAT):
     fields = validate_filename_format(filename_format)
     root = Path(root).resolve()
     source = vault_path(root, folder) if folder.strip() not in ('', '.') else root
     if not source.is_dir():
         raise ValueError('Không tìm thấy thư mục trong kho nhạc')
-    items = []
+
+    raw_items = []
     for directory, dirs, files in os.walk(source, followlinks=False):
         dirs[:] = sorted(d for d in dirs if not d.startswith('.') and
-                         d not in {'_Duplicates_Archive', '_Vault_3_Tier_Symlinks'} and
-                         not (Path(directory) / d).is_symlink())
+                         d not in IGNORED_DIRS and not (Path(directory) / d).is_symlink())
         for name in sorted(files):
             path = Path(directory) / name
             if path.suffix.lower() not in AUDIO_EXTENSIONS or path.is_symlink():
                 continue
             item = {'original_path': str(path.relative_to(root)), 'dest_path': None,
-                    'artist': '', 'album': '', 'title': '', 'status': 'REVIEW', 'reason': ''}
+                    'artist': '', 'album_artist': '', 'album': '', 'title': '',
+                    'track': '', 'disc': '', 'year': '',
+                    'status': 'REVIEW', 'reason': ''}
             try:
                 vault_path(root, path)
                 item['stamp'] = file_stamp(path)
-                audio = mutagen.File(path, easy=True)
-                if audio is None:
-                    raise ValueError('Không đọc được metadata định dạng này')
-
-                def tag(key):
-                    values = audio.get(key, [])
-                    return str(values[0]).strip() if values else ''
-
-                title, artist, album = tag('title'), tag('albumartist') or tag('artist'), tag('album')
-                item.update(title=title, artist=artist, album=album)
-                if not title or not artist or title.lower() in {'unknown', 'untitled', 'no title'}:
-                    item['reason'] = 'Thiếu tên bài hoặc nghệ sĩ trong tag; giữ nguyên để kiểm tra.'
-                else:
-                    track = tag('tracknumber').split('/')[0]
-                    disc = tag('discnumber').split('/')[0]
-                    number = f'{int(track):02d}' if track.isdigit() and int(track) > 0 else ''
-                    disc_number = f'{int(disc):02d}' if disc.isdigit() and int(disc) > 0 else ''
-                    filename = filename_format.format(track=number, title=clean_name(title),
-                        artist=clean_name(artist), album=clean_name(album) if album else '', disc=disc_number)
-                    filename = clean_name(filename).strip(' .-_')
-                    # Disc prefix prevents two discs' track 01 from sharing a destination.
-                    if disc_number and int(disc_number) > 1 and 'disc' not in fields:
-                        filename = f'D{disc_number} - {filename}'
-                    if len((filename + path.suffix).encode('utf-8')) > 255:
-                        raise ValueError('Tên đề xuất dài quá 255 byte; hãy rút gọn mẫu hoặc metadata.')
-                    destination = root / clean_name(artist) / clean_name(album or 'Chưa rõ album') / (filename + path.suffix)
-                    destination = vault_path(root, destination)
-                    item['dest_path'] = str(destination.relative_to(root))
-                    item['status'] = 'UNCHANGED' if destination == path else 'READY'
-                    item['reason'] = 'Đã đúng vị trí.' if destination == path else 'Đổi tên và sắp xếp từ tag.'
-                    if not album:
-                        item['reason'] += ' Thiếu album: dùng nhóm Chưa rõ album.'
+                item.update(_read_metadata(path))
             except Exception as exc:
-                item.update(status='REVIEW', reason=f'Không lập được đường dẫn: {exc}')
-            items.append(item)
-    plan = {'folder': str(source.relative_to(root)), 'filename_format': filename_format,
-            'items': items, 'total': len(items)}
+                item.update(status='REVIEW', reason=f'Không đọc được metadata: {exc}')
+            raw_items.append(item)
+
+    album_artists = _resolve_album_artists(raw_items)
+    for index, item in enumerate(raw_items):
+        if item.get('reason') and not item.get('title'):
+            # Metadata read failure stays REVIEW with its own reason.
+            continue
+        try:
+            title, artist, album = item['title'], item['artist'], item['album']
+            if not title or title.lower() in {'unknown', 'untitled', 'no title'}:
+                item['reason'] = 'Thiếu tên bài trong tag; giữ nguyên để kiểm tra.'
+                item['album_artist'] = item['albumartist'] or artist or 'Unknown Artist'
+                continue
+            key = _album_key(item)
+            if key is not None and album_artists[index]:
+                album_artist = album_artists[index]
+            else:
+                album_artist = item['albumartist'] or artist
+            if not album_artist or album_artist.lower() in {'unknown', 'none'}:
+                if not artist and not item['albumartist']:
+                    item['reason'] = 'Thiếu nghệ sĩ trong tag; giữ nguyên để kiểm tra.'
+                    item['album_artist'] = 'Unknown Artist'
+                    continue
+                album_artist = album_artist or 'Unknown Artist'
+            item['album_artist'] = album_artist
+
+            track = item['track']
+            disc = item['disc']
+            number = f'{int(track):02d}' if track.isdigit() and int(track) > 0 else ''
+            disc_number = f'{int(disc):02d}' if disc.isdigit() and int(disc) > 0 else ''
+            filename = filename_format.format(
+                track=number, title=clean_name(title),
+                artist=clean_name(artist), album=clean_name(album) if album else '',
+                disc=disc_number)
+            filename = clean_name(filename).strip(' .-_')
+            if disc_number and int(disc_number) > 1 and 'disc' not in fields:
+                filename = f'D{disc_number} - {filename}'
+            if len((filename + Path(item['original_path']).suffix).encode('utf-8')) > 255:
+                raise ValueError('Tên đề xuất dài quá 255 byte; hãy rút gọn mẫu hoặc metadata.')
+            album_folder = clean_name(album) if album else 'Singles'
+            destination = root / clean_name(album_artist) / album_folder / (filename + Path(item['original_path']).suffix)
+            destination = vault_path(root, destination)
+            item['dest_path'] = str(destination.relative_to(root))
+            item['status'] = 'UNCHANGED' if destination == root / item['original_path'] else 'READY'
+            notes = ['Album gom theo album artist.'] if key is not None and album_artists[index] == album_artist else []
+            if not item['albumartist'] and album_artists[index] == 'Various Artists':
+                notes.append('Album nhiều nghệ sĩ, không có ALBUMARTIST: gom vào Various Artists.')
+            item['reason'] = 'Đã đúng vị trí.' if item['status'] == 'UNCHANGED' else (
+                ' '.join(notes) or 'Đổi tên và sắp xếp từ tag.')
+            if not album:
+                item['reason'] += ' Thiếu album: dùng nhóm Singles.'
+        except Exception as exc:
+            item.update(status='REVIEW', reason=f'Không lập được đường dẫn: {exc}')
+            item['dest_path'] = None
+
+    plan = {'folder': str(source.relative_to(root)) if source != root else '',
+            'filename_format': filename_format, 'layout': 'AlbumArtist/Album/Track - Title',
+            'items': raw_items, 'total': len(raw_items)}
     refresh_plan(root, plan)
     return plan
 
@@ -104,10 +230,12 @@ def refresh_plan(root, plan):
             continue
         destination = vault_path(root, item['dest_path'])
         unchanged = item['dest_path'] == item['original_path']
-        item.update(status='UNCHANGED' if unchanged else 'READY', reason='Đã đúng vị trí.' if unchanged
-                    else 'Tên đề xuất đã sửa thủ công.' if item.get('filename_edited') else 'Đổi tên và sắp xếp từ tag.')
-        if not item['album']:
-            item['reason'] += ' Thiếu album: dùng nhóm Chưa rõ album.'
+        item.update(status='UNCHANGED' if unchanged else 'READY',
+                    reason='Đã đúng vị trí.' if unchanged
+                    else 'Tên đề xuất đã sửa thủ công.' if item.get('filename_edited')
+                    else 'Đổi tên và sắp xếp từ tag.')
+        if not item.get('album'):
+            item['reason'] += ' Thiếu album: dùng nhóm Singles.'
         if not unchanged and (destination.exists() or destination.is_symlink()):
             item.update(status='CONFLICT', reason='Đích đã tồn tại; bỏ qua, không ghi đè.')
         elif not unchanged and destinations[item['dest_path'].casefold()] > 1:
