@@ -65,7 +65,7 @@ The page placement is optimized for checking files and organizing albums:
 
 ## Track drawer
 
-The track drawer is a right-side dialog opened from quality table rows, album track rows, or library views:
+The track panel is a non-modal right-side panel opened from quality table rows, album track rows, or library views. The main view stays interactive while it is open, so users can browse, filter, or start scans without closing the panel:
 
 - header with title, artist, album artist, album, and close button
 - audio preview using `/api/stream`
@@ -78,7 +78,7 @@ The track drawer is a right-side dialog opened from quality table rows, album tr
   - **Chất lượng**: score, coverage, conclusion confidence and score confidence, measured band, estimated source rate, rule-by-rule status, warnings, spectrogram
   - **Nâng cao**: loudness, true peak, LRA, DR estimate, bit usage, and on-demand advanced audit (ReplayGain, gapless, fingerprint, DSD)
 
-Escape closes the drawer, focus returns to the opening control, Tab stays within visible drawer controls while open, and clicking the backdrop closes it.
+The panel stays open when switching workspaces or opening albums. On viewports at least 1280 px wide, the panel is docked beside the app shell: content reserves its width instead of being covered. Narrower viewports overlay the panel without a backdrop or dimming, so the visible main view remains clickable. There is no focus trap; Tab moves freely between the panel and the main view. Escape closes the panel unless focus is inside a text field, and focus returns to the opening control only when focus was inside the panel.
 
 ## States and feedback
 
@@ -95,14 +95,14 @@ Escape closes the drawer, focus returns to the opening control, Tab stays within
 - Status uses text and shape plus color, never color alone.
 - Active navigation sets `aria-current="page"`.
 - Filter chips use `aria-pressed`; tabs use `role="tablist"`, `role="tab"`, and `aria-selected`.
-- The drawer uses `role="dialog"`, `aria-modal="true"`, and `aria-labelledby`.
+- The track panel is an `<aside>` landmark labelled with `aria-labelledby`, not a modal dialog.
 - Track rows are reachable by keyboard with Enter/Space.
 - `prefers-reduced-motion` disables spinner and progress transitions.
 
 ## Responsive layout
 
 - Desktop content max width is 1280 px with a sticky 56 px top bar.
-- At <= 900 px the top bar wraps, the organizer switches to one column, album hero and detail grids stack, and the drawer becomes full width.
+- At <= 900 px the top bar wraps, the organizer switches to one column, album hero and detail grids stack, and the track panel narrows with the viewport; at <= 520 px it becomes full width.
 - Track tables switch from columns to labeled cards at <= 720 px, so verdicts and scores stay on screen without horizontal scrolling.
 - The organizer side panel is sticky on desktop with a viewport-bound max height and its own vertical scroll when content is taller than the screen.
 - The scan bar uses full-width mode and folder fields on phones; placeholders are short examples while the help text below explains path rules.

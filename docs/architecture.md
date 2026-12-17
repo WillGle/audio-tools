@@ -60,7 +60,7 @@ The frontend keeps a small in-memory state object. The top bar has two primary w
 - `library` (secondary utility): album grid or duplicate panel. Selecting an album switches to a focus view and hides the top bar.
 - `settings` (secondary utility): vault info, Navidrome form, smart playlists, tag rollback, theme toggle.
 
-The track drawer is an overlay dialog with three tabs: overview, quality, and advanced. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, `/api/tag/*`, and `/api/audiophile/audit` on demand.
+The track panel is a non-modal side panel with three tabs: overview, quality, and advanced; the main view remains interactive while it is open. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, `/api/tag/*`, and `/api/audiophile/audit` on demand.
 
 Browser history stores the opened album ID in `history.state` and `#album=<id>` so the back button returns to the library view.
 
