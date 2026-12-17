@@ -6,7 +6,10 @@ Main features:
 
 - **Practical quality checks**: detect suspected upscaled Hi-Res files, bit-depth padding, lossy containers, corrupt files, and files that need review. Results include spectral evidence, an estimated source sample rate, a score, coverage, and a spectrogram.
 - **Album-centric organizer**: move tagged tracks into an album folder directly under the vault root using `<Album>/<Track> - <Title>`; no per-artist folders are created. Files missing title or artist metadata stay unchanged outside the album structure. Library album grouping still resolves collaboration credits via `ALBUMARTIST`, a shared primary artist, or `Various Artists`.
-- **Focused UI**: a compact top bar centers on the two main workspaces (`Kiểm tra`, `Sắp xếp`), with Library and Settings as utilities. Opening an album hides the top bar for a focus view. Opening a track shows a non-modal side panel with metadata, quality evidence, a separate spectrum tab with popup viewer, playback, and tagging.
+- **Library display without fake albums**: files with no album tag and missing real title or artist tags are not turned into a fake `Singles / Unknown Artist` card. They stay searchable in the library as a separate **Chưa gắn album — thiếu metadata** list, and clicking one opens the sidebar tool.
+- **Universal sidebar tool**: a **Công cụ** button in the top bar opens the track sidebar on every page, including Settings, Organize, Library and album focus. It stays open across view changes; with no track selected it offers a searchable library picker. The main views stay focused on displaying lists and plans.
+- **Same-name duplicate review**: the duplicate-name tab lists matching filenames across folders. Click a file to open it in the sidebar, listen to each candidate in order, pick and persist the keeper copy, rename the file, or edit metadata without leaving the sidebar.
+- **Focused UI**: a compact top bar centers on the two main workspaces (`Kiểm tra`, `Sắp xếp`), with Library, Tools and Settings as utilities. Opening an album keeps the top bar and sidebar tool accessible with a back button. The track sidebar includes metadata, quality evidence, rename, a separate spectrum tab with popup viewer, playback, and tagging.
 - **UI3 design system**: neutral light/dark tokens with one blue action accent; colors, spacing, type sizes, radii, and elevation come from `static/tokens.css`. The OpenBranch green theme is not used.
 - **Metadata editor**: reads tags directly from the file (including a raw-tag viewer), shows a filename-based suggestion when the title tag is missing, and edits title, artist, album artist, album, track/disc numbers, year, genre, and composer for FLAC/MP3/M4A/DSF/WAV. Saving a tag-only change refreshes the library while keeping an existing quality result attached.
 - **Audio recognition (missing metadata)**: uses Chromaprint fingerprints to identify a song from its audio content. It ships ready to use with default-on settings: the local index of tagged tracks builds in the background at startup, the metadata editor auto-recognizes files missing title/artist, and **Sắp xếp** offers **Nhận diện Chromaprint** on `REVIEW` rows plus bulk **Nhận diện thiếu metadata (N)** for missing metadata. Local matching is offline; an optional AcoustID/MusicBrainz lookup activates when an AcoustID client key is configured. Review candidates and click **Điền vào form** / **Điền metadata** before saving; the organize batch only auto-fills strong matches (≥85%), and the plan still requires **Áp dụng**. Only the fingerprint and duration are sent to AcoustID; audio is never uploaded.
@@ -185,8 +188,9 @@ Rules:
 - Discs numbered 2 or higher get a `D02 - ` prefix when `{disc}` is not in the pattern.
 - Preview supports per-track filename edits and conflict detection.
 - `REVIEW` rows missing title or artist can be recognized inline with **Nhận diện Chromaprint**; **Điền metadata** applies a candidate and rebuilds the preview. The plan header's **Nhận diện thiếu metadata (N)** button processes the filtered review list with progress and **Dừng**, auto-filling confirmed matches ≥85%. Recognition never moves files.
-- Apply only moves `READY` items and writes `.metadata_organize_rollback.json` before each move. **Khôi phục vị trí cũ** restores moves still in the journal.
+- Apply only moves `READY` items and writes `.metadata_organize_rollback.json` before each move. **Khôi phục vị trí cũ** restores moves still in the journal, including same-folder sidebar renames.
 - After a move, old source folders left completely empty are pruned; folders containing untagged files or sidecar files remain untouched.
+- Sidebar **Đổi tên tệp** renames one audio file inside its current folder; it keeps the audio extension, refuses overwrites, is journaled in `.metadata_organize_rollback.json`, and remaps quality and recognition paths. It rejects path separators, symlinks, reserved names, and longer than 255-byte names.
 - Cover images, CUE files, and other sidecar files are not moved.
 - Quality results are remapped to new paths after apply and rollback.
 
@@ -220,7 +224,7 @@ uv run python -m tests.calibrate_audio /tmp/audio-fixtures /tmp/audio-results
 python check_hires.py "/path/to/track.flac" BALANCED
 ```
 
-The test suite generates synthetic audio in a temporary directory. It covers upscaled 96/192 kHz files, 24-bit padding, MP3/AAC transcodes, FLAC corruption, organizer grouping for collaboration albums, job persistence/export, metadata editing, default-on recognition settings and startup auto-index behavior, local/AcoustID song recognition (mocked `fpcalc`/HTTP), desktop launcher behavior, and path safety.
+The test suite generates synthetic audio in a temporary directory. It covers upscaled 96/192 kHz files, 24-bit padding, MP3/AAC transcodes, FLAC corruption, organizer grouping for collaboration albums, album-only layout, job persistence/export, metadata editing, same-folder rename validation/journal/remap, duplicate keeper persistence, metadata-less files kept out of fake `Singles` albums, default-on recognition settings and startup auto-index behavior, local/AcoustID song recognition (mocked `fpcalc`/HTTP), desktop launcher behavior, and path safety.
 
 ## CI and Docker image
 
@@ -236,13 +240,13 @@ See [docs/ci.md](docs/ci.md) for details and permissions notes.
 
 ## Main API endpoints
 
-- `GET /api/library`, `GET /api/track?filepath=...`, `POST /api/library/refresh`
+- `GET /api/library`, `GET /api/track?filepath=...`, `POST /api/library/refresh`, `POST /api/files/rename` (safe same-folder rename with rollback journal and cache remap)
 - `GET /api/metadata?filepath=...`, `POST /api/metadata` (read/save editable metadata tags)
 - `POST /api/recognize` (Chromaprint local/AcoustID song identification), `GET /api/recognize/status`, `POST /api/recognize/index`, `POST/DELETE /api/recognize/config`
 - `GET /api/status`, `GET /api/health`
 - `/api/scoring/*`: `config`, `analyze`, `jobs` (create/status/cancel/resume/results/export JSON/JSONL/CSV)
 - `/api/organize/preview|edit|apply|rollback`
-- `/api/duplicates`, `archive-byte-dupes`, `rollback`, `decision`
+- `/api/duplicates`, `archive-byte-dupes`, `rollback`, `decision`, `keeper`
 - `/api/tag/apply|batch|revert|rollback-all`, `/api/audiophile/audit|audit-album`, `/api/fingerprint/info|compare`
 - `/api/navidrome/config|test|scan|scan-status|smart-playlists`
 

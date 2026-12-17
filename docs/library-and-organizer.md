@@ -23,7 +23,7 @@ Album artist resolution (`_resolve_album_artists` in `core/organizer.py`, shared
    - no artist info -> leave empty until fallback (`Unknown Artist`)
 4. Album grouping keys on the normalized album title; missing or inconsistent year tags do not split one album, while the release-compatibility checks above prevent unrelated same-title releases from merging.
 
-Tracks with no album tag are grouped under `Singles` for their artist.
+Tracks with a real title and artist tag but no album tag are grouped under `Singles` for their artist. Files with no album tag that also lack a real title or artist tag are not assigned to a fake album card: they stay in the `tracks` list with `album_id = null` and `album = ''`, appear in the Library **Chưa gắn album — thiếu metadata** display list with missing-tag badges, are still searchable and available in the sidebar picker, and remain outside organized album folders.
 
 Albums receive a stable short ID from album artist and album title. Each album also gets `cover_track` when a standard cover image exists in the track folder (`cover.jpg`, `folder.jpg`, `front.png`, `AlbumArt.jpg`, etc.). The API serves it through `/api/cover`.
 
@@ -92,6 +92,17 @@ Limitations:
 - Source folders left completely empty after moves are removed; folders containing untagged files or sidecars remain.
 - Moving a file changes its path and ctime; the quality result and recognition index entry are remapped in the database, but any external tool keyed by the old path will not know the new path.
 
+## Sidebar rename
+
+`POST /api/files/rename` (body `filepath`, `filename`) renames one audio file in its current folder from the universal sidebar tool:
+
+- Paths resolve through `vault_path`; escaping the vault returns 403 and symlink sources are rejected.
+- The new name is a plain filename (no `/`, `\`, control characters, reserved Windows names, leading dot, or trailing dot/space), keeps the original audio extension, and is limited to 255 UTF-8 bytes. If no extension is supplied, the original one is appended.
+- A destination that already exists or is a symlink returns 409 and is never overwritten; renaming to the current name is rejected.
+- The move uses the same `execute_tiering` journal and `.metadata_organize_rollback.json` as the organizer, so **Khôi phục vị trí cũ** in **Sắp xếp** restores it.
+- The saved quality result and recognition fingerprint index entry are remapped to the new relative path, the open organize preview is cleared, the library snapshot is invalidated, and one Navidrome scan is requested when configured.
+- The Library duplicate report is reloaded by the UI after rename or metadata save so duplicate-name groups and keeper choices reflect the changed files.
+
 ## CLI
 
 `organize_library.py` uses the same plan and move helpers:
@@ -114,3 +125,10 @@ The library view has an **Album / Bài trùng** toggle. `GET /api/duplicates` ru
 - metadata clusters with normalized title, artist, and duration heuristics, plus Chromaprint similarity when `fpcalc` is available
 
 Byte-duplicate archival is verified: the app rechecks SHA-256 against the kept copy, refuses to archive the last copy of a group, journals the move before touching the file, and stores archived files under `_Duplicates_Archive/<id>/...`. Restore verifies hashes and refuses to overwrite existing files. Other duplicate groups are review candidates and cannot be auto-archived. Decisions (`keep_both`, `different_edition`, `ignore`) are stored in `duplicate_review.sqlite` and tied to vault, group membership, and file stamps, so changed groups need a new decision.
+
+Same-name duplicate review happens in the universal sidebar tool:
+
+- The **Bài trùng → Trùng tên** main view is display-focused; each file row is clickable and opens that file in the sidebar.
+- The sidebar lists every member of the loaded duplicate-name group. Clicking a row switches the audio player to that file so candidates can be listened to in order. The sidebar also offers **Đổi tên** and **Sửa metadata** for the open file.
+- **Chọn giữ bản này** / **Bỏ chọn giữ** persists the selected keeper path through `POST /api/duplicates/keeper` in the `keepers` table of `duplicate_review.sqlite`, keyed by vault and group review key. The main list and sidebar show `Đang chọn giữ` for the chosen file; recommended-keep ordering remains when no keeper is chosen.
+- Keeper selections and decisions are tied to the same group membership/file-stamp key, so renaming or editing a member changes the group key and requires a fresh choice.

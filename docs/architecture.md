@@ -10,11 +10,12 @@ Browser
   ▼
 app.py (FastAPI)
   ├── core/library.py        library snapshot and album grouping
+  ├── core/file_ops.py       safe same-folder rename with rollback journal
   ├── core/organizer.py      album-centric rename/move plans
   ├── core/audio_scoring/    measurements, score, verdicts, jobs, cache
   ├── core/tagger.py         quality and ReplayGain tags with backups
   ├── core/dedup.py          duplicate detection
-  ├── core/duplicate_review.py duplicate decisions and archive/restore journal
+  ├── core/duplicate_review.py duplicate decisions, keepers and archive/restore journal
   ├── core/navidrome.py      Subsonic API client and smart playlists
   ├── core/audiophile_engine.py ReplayGain, gapless, DSD, album diagnostics
   ├── core/fingerprint.py    Chromaprint wrapper
@@ -32,14 +33,15 @@ At startup, the FastAPI lifespan calls `recognizer.auto_index_if_enabled()`. Wit
 | Path | Responsibility |
 | --- | --- |
 | `app.py` | FastAPI app, route handlers, library snapshot cache, organizer/duplicate/tag/Navidrome endpoints, static file server. |
-| `core/library.py` | Walks the music root with mutagen (no per-file ffprobe), builds tracks and albums, attaches current quality results. |
+| `core/library.py` | Walks the music root with mutagen (no per-file ffprobe), builds tracks and albums, attaches current quality results, and keeps metadata-less files out of fake album cards (`album_id = null`). |
+| `core/file_ops.py` | Validates and performs safe same-folder audio renames through the organizer rollback journal, preserving extensions and refusing overwrites/symlinks. |
 | `core/organizer.py` | Reads metadata, resolves collaboration/collab-credit album artists for library metadata grouping, builds album-only destination paths (`Album/Track - Title`, never artist folders), validates formats, checks conflicts, supports filename edits. |
 | `core/vault_tiering.py` | Safe move/symlink helper with rollback journal used by the organizer and CLI. |
 | `core/audio_scoring/` | Read-only analysis engine, verdict classification, SQLite cache/job service, and `/api/scoring/*` router. |
 | `core/tagger.py` | MediaFile quality/ReplayGain tag writing, SQLite tag backup, revert, and rollback-all. |
 | `core/metadata.py` | Reads normalized and raw metadata tags, validates and writes core metadata edits via MediaFile for FLAC/MP3/M4A/DSF/WAV and other MediaFile-supported formats. |
 | `core/dedup.py` | Byte, filename, and metadata duplicate scans with incremental cache. |
-| `core/duplicate_review.py` | Persistent keep/different-edition/ignore decisions and verified byte-duplicate archive/restore. |
+| `core/duplicate_review.py` | Persistent keep/different-edition/ignore decisions, selected-keeper paths, and verified byte-duplicate archive/restore. |
 | `core/navidrome.py` | Subsonic ping, startScan, scan status, smart playlist files. |
 | `core/navidrome_config.py` | Server-side Navidrome settings stored with mode `0600`. |
 | `core/audiophile_engine.py` | Optional advanced diagnostics: DSD noise check, ReplayGain measurement, gapless check, full audit, album audit. |
@@ -71,14 +73,14 @@ At startup, the FastAPI lifespan calls `recognizer.auto_index_if_enabled()`. Wit
 
 ## Frontend state and navigation
 
-The frontend keeps a small in-memory state object. The top bar has two primary workspaces (`Kiểm tra`, `Sắp xếp`) plus Library and Settings utilities:
+The frontend keeps a small in-memory state object. The top bar has two primary workspaces (`Kiểm tra`, `Sắp xếp`) plus a universal **Công cụ** sidebar toggle and Library/Settings utilities:
 
 - `quality` (default): compact scan bar, slim job strip, filter chips, filtered track table.
 - `organize`: preview form and plan summary in a side panel, grouped plan and apply in the main area, inline filename edit, inline Chromaprint recognition on `REVIEW` rows, bulk missing-metadata recognition with progress/cancel, rollback.
-- `library` (secondary utility): album grid or duplicate panel. Selecting an album switches to a focus view and hides the top bar.
+- `library` (secondary utility): album grid with a separate metadata-less **Chưa gắn album** display list, or the duplicate panel. Main lists are display-focused; rows open the sidebar for listening, rename, metadata, keeper selection, and quality actions. Selecting an album switches to a focus view while keeping the compact top bar and tools accessible.
 - `settings` (secondary utility): two-column card layout — left column for vault info, Navidrome form, and tag rollback; right column for default-on recognition toggles/progress and smart playlists; theme toggle.
 
-The track panel is a non-modal side panel with three tabs: overview, quality, and spectrum; the main view remains interactive while it is open. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, and `/api/tag/*` on demand, and the metadata editor loads `/api/metadata` and calls `/api/recognize` for fingerprint recognition (index status comes from `/api/recognize/status`). Opening the metadata editor for a file missing title or artist auto-runs recognition when `auto_recognize` is on; settings toggles post to `/api/recognize/config`. The organizer view calls `/api/recognize` and `/api/metadata`, then reloads the preview with `/api/organize/preview`. The spectrum tab opens a larger popup lightbox without leaving the app. The optional `/api/audiophile/audit` endpoint remains available for API callers even though the panel no longer shows an on-demand diagnostics section.
+The universal track sidebar is a non-modal side panel with three tabs (overview, quality, spectrum) plus a duplicate-group context section. It opens from the top-bar **Công cụ** button on every page (showing a searchable library picker when no track is selected) and from track/duplicate/unassigned rows; it stays open across view changes while the main view remains interactive. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, and `/api/tag/*` on demand. Rename posts to `/api/files/rename`; duplicate keeper selection posts to `/api/duplicates/keeper`. The metadata editor loads `/api/metadata` and calls `/api/recognize` for fingerprint recognition (index status comes from `/api/recognize/status`). Opening the metadata editor for a file missing title or artist auto-runs recognition when `auto_recognize` is on; settings toggles post to `/api/recognize/config`. The organizer view calls `/api/recognize` and `/api/metadata`, then reloads the preview with `/api/organize/preview`. The spectrum tab opens a larger popup lightbox without leaving the app. The optional `/api/audiophile/audit` endpoint remains available for API callers even though the panel no longer shows an on-demand diagnostics section.
 
 Browser history stores the opened album ID in `history.state` and `#album=<id>` so the back button returns to the library view.
 
@@ -90,7 +92,7 @@ All persistent state is under `AUDIO_TOOLS_CACHE_DIR`:
 | --- | --- |
 | `audio_scoring.sqlite` | `analysis_cache`, `analysis_files`, `scoring_jobs`, `scoring_results`. |
 | `tag_backups.sqlite` | Original tags per file before the first app-managed tag write. |
-| `duplicate_review.sqlite` | Duplicate review decisions and archive/restore journal. |
+| `duplicate_review.sqlite` | Duplicate review decisions, selected keepers, and archive/restore journal. |
 | `scan_cache-<hash>.sqlite` | Incremental duplicate scan cache per vault. |
 | `navidrome.json` | Server-side Navidrome URL, username, password. Mode `0600`. |
 | `recognition.json` | Optional AcoustID client key and feature toggles (`enabled`, `auto_index`, `online_lookup`, `auto_recognize`; all default `true`). Mode `0600`. |
@@ -109,7 +111,8 @@ The vault itself stores `.metadata_organize_rollback.json` for organizer undo an
 - All file API paths resolve through `core.paths.vault_path`, which rejects paths outside `HIRES_VAULT_DIR`, the vault root as a file path, and symlink escapes. Directory selection uses `core.paths.vault_folder`, which applies the same containment checks but allows the vault root itself.
 - Directory traversal skips symlinks and internal directories.
 - Organizer apply validates source stamps and destination conflicts before moving; `execute_tiering` writes rollback intent before each move and refuses overwrites.
-- Moving a file remaps its saved quality result to the new path and updates file stats.
+- Sidebar rename validates a plain same-folder filename, preserves the extension, rejects symlinks/overwrites/reserved names, journals through `execute_tiering`, clears stale organize previews, and remaps saved quality results and recognition fingerprints.
+- Moving or renaming a file remaps its saved quality result to the new path and updates file stats.
 - Duplicate archive/restore verifies SHA-256 before and after, refuses to archive the last copy, and uses hard links to avoid overwriting.
 - Tag writes back up original managed tags before writing; revert restores from the backup. Tag-only edits refresh the stored file stat so existing quality results remain attached without re-decoding audio.
 - Subprocess calls use fixed executable names and argument arrays, no shell, with timeouts and resource limits.
@@ -117,11 +120,11 @@ The vault itself stores `.metadata_organize_rollback.json` for organizer undo an
 
 ## Main API groups
 
-- Library: `GET /api/library`, `POST /api/library/refresh`, `GET /api/track?filepath=...`, `GET /api/metadata?filepath=...`, `POST /api/metadata` (edit title/artist/album artist/album/track/disc/year/genre/composer), `GET /api/cover?filepath=...`, `GET /api/spectrogram`, `GET /api/stream` (direct for MP3/FLAC/WAV/OGG/Opus and AAC M4A, FFmpeg-transcoded WAV for ALAC M4A, DSD, AIFF, WMA, APE, and other unsupported codecs).
+- Library: `GET /api/library`, `POST /api/library/refresh`, `GET /api/track?filepath=...`, `POST /api/files/rename` (safe same-folder rename), `GET /api/metadata?filepath=...`, `POST /api/metadata` (edit title/artist/album artist/album/track/disc/year/genre/composer), `GET /api/cover?filepath=...`, `GET /api/spectrogram`, `GET /api/stream` (direct for MP3/FLAC/WAV/OGG/Opus and AAC M4A, FFmpeg-transcoded WAV for ALAC M4A, DSD, AIFF, WMA, APE, and other unsupported codecs).
 - Status: `GET /api/health`, `GET /api/status`.
 - Scoring: `/api/scoring/config`, `/api/scoring/analyze`, `/api/scoring/jobs` and job subroutes including `results`, `cancel`, `resume`, and `export`.
 - Organizer: `POST /api/organize/preview`, `/edit`, `/apply`, `/rollback`.
-- Duplicates: `GET /api/duplicates`, `POST /api/duplicates/archive-byte-dupes`, `/rollback`, `/decision`.
+- Duplicates: `GET /api/duplicates`, `POST /api/duplicates/archive-byte-dupes`, `/rollback`, `/decision`, `/keeper`.
 - Tags and diagnostics: `POST /api/tag/apply`, `/batch`, `/revert`, `/rollback-all`; `POST /api/audiophile/audit`, `/audit-album`; `GET /api/fingerprint/info`; `POST /api/fingerprint/compare`.
 - Song recognition: `POST /api/recognize` (`filepath`, `online`), `GET /api/recognize/status`, `POST /api/recognize/index` (`force`), `POST/DELETE /api/recognize/config` (AcoustID client key and feature toggles; status returns all toggle states). Local matching uses the `fingerprints.sqlite` index built from currently tagged library files; startup auto-indexes when enabled and `fpcalc` is available. Turning `enabled` or `auto_index` off stops a running index; turning them on starts an incremental index. Online lookup sends only fingerprint and duration to AcoustID when configured, `online_lookup` is on, and no strong local match exists. Recognition resolves file paths through `vault_path` containment and returns HTTP 400 when disabled.
 - Navidrome: `GET/POST/DELETE /api/navidrome/config`, `POST /api/navidrome/test`, `/scan`, `/scan-status`, `GET /api/navidrome/smart-playlists`, `POST /api/navidrome/smart-playlists/install`.

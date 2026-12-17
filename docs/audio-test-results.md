@@ -11,7 +11,7 @@ uv sync --extra dev
 uv run pytest -q
 ```
 
-Current result: **66 passed**.
+Current result: **72 passed**.
 
 Environment used for the latest run: Linux x86_64 (NixOS development host), Python 3.13, FFmpeg/ffprobe 8.1.3, FLAC 1.5.0. Chromaprint `fpcalc` 1.6.0 and `rsgain` were installed in the user Nix profile; pytest recognition tests mock `fpcalc` and AcoustID HTTP responses instead of depending on host tools, and tests requiring optional tools not on `PATH` gracefully skip or report missing tools. Real `fpcalc` flows were verified separately with local Playwright and in the Docker image (see below).
 
@@ -48,6 +48,9 @@ Coverage includes:
   - filename edit keeps album folder and stays conflict-checked
   - apply prunes empty source folders, preserves sidecar folders, and rolls back restored paths
   - library scan groups collaboration albums and orders tracks
+  - metadata-less files with no album stay out of fake `Singles` album cards (`album_id = null`, `album = ''`) while remaining in `tracks` and searchable; real title+artist singles still form `Singles`
+  - safe same-folder rename validation (extension preservation, path traversal, overwrite conflict, symlink rejection, missing filename), rollback journal restore, and quality-result remap to the new path
+  - duplicate-name keeper persistence, round-trip API, membership validation, and clearing a keeper
   - DSD files remain grouped as DSD
 
 ## Generated fixtures
@@ -99,6 +102,11 @@ The new UI was checked in headless Chromium with Playwright at desktop and mobil
 - font stacks prefer Vietnamese-capable fonts and organizer path boxes use the sans stack
 - plan review grouping by destination album folder, with metadata-less rows kept outside the album layout
 - zero-move notice when all eligible files are already aligned and remaining rows need metadata; failed preview clears the stale plan
+- latest library/sidebar/duplicate smoke in a temporary vault at 1440 px:
+  - Library showed separate album cards plus **Chưa gắn album — thiếu metadata** cards for untagged files (no fake `Singles / Unknown Artist` card); searching `minh` returned the matching unassigned card with **Thiếu tên bài** / **Thiếu nghệ sĩ** badges and no fake album
+  - top-bar **Công cụ** opened the sidebar picker on Settings, persisted the selected track across Quality/Settings/Library/album focus, closed via the top bar, and switched tracks from the picker; album focus kept the top bar and tools reachable
+  - clicking a Library unassigned card or duplicate-name file opened the sidebar; duplicate context listed both same-name files, switching rows changed the sidebar track, **Chọn giữ bản này** persisted and reflected in both sidebar and main list, **Đổi tên** renamed in place (group disappeared after rename), and **Sửa metadata** saved and refreshed the drawer title; zero console or page errors
+- 390 px follow-up spot check: Library unassigned list, full-width sidebar, and duplicate-name sidebar context had zero horizontal overflow; the top-bar tools button remained visible; zero console or page errors
 - latest recognition flow with real Chromaprint (`fpcalc` 1.6.0) in a temporary vault: startup auto-indexed the tagged library track; all four Settings toggles were checked by default; Settings rendered as two top-aligned columns on desktop with zero horizontal overflow at 390 px; the metadata editor auto-recognized an untagged copy at 100%; Organize per-row **Nhận diện Chromaprint** → **Điền metadata** and bulk **Nhận diện thiếu metadata** both applied metadata (2/2) and rebuilt the plan; zero console or page errors
 - an earlier recognition flow (index → metadata editor **Nhận diện bài hát** → **Điền vào form** → save) was also verified end-to-end with real Chromaprint in the Docker image at 1440 px and 390 px
 
@@ -119,7 +127,7 @@ python scripts/check_ui.py
 - PowerShell 5.1 scripts, the PyInstaller spec, and the Inno Setup script are built and smoke-tested on `windows-latest` by `.github/workflows/build.yml` (self-test, headless server health, static page, synthetic WAV analysis, silent install, in-place upgrade, silent uninstall keeping data). They are not compiled on the Linux development host.
 - Both workflow YAML files and `docker-compose.yml` parse as valid YAML.
 - Real `fpcalc` recognition test inside the Docker image: indexed a tagged FLAC and matched an untagged copy of the same audio at 100%, returning title/artist/album/year fields. The latest local Playwright smoke used the host-installed `fpcalc`; rebuild the Docker image to pick up the latest default-on toggles and organize-view recognition UI.
-- Python test suite: 66 passed, including desktop launcher tests, metadata editor tests, collaboration album grouping tests, album-only organizer tests, recognition config/default tests, and recognition tests.
+- Python test suite: 72 passed, including desktop launcher tests, metadata editor tests, collaboration album grouping tests, album-only organizer tests, sidebar rename/journal/remap tests, duplicate keeper tests, recognition config/default tests, and recognition tests.
 - The GitHub workflows run Python tests for 3.11 and 3.13, frontend checks, Docker build with health smoke check, multi-arch image publish to GHCR on main/tags, and Windows installer build/release attachment.
 
 ## Known limits
