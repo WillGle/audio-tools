@@ -33,7 +33,7 @@ At startup, the FastAPI lifespan calls `recognizer.auto_index_if_enabled()`. Wit
 | --- | --- |
 | `app.py` | FastAPI app, route handlers, library snapshot cache, organizer/duplicate/tag/Navidrome endpoints, static file server. |
 | `core/library.py` | Walks the music root with mutagen (no per-file ffprobe), builds tracks and albums, attaches current quality results. |
-| `core/organizer.py` | Reads metadata, resolves collaboration/collab-credit album artists (shared primary, majority spelling, `Various Artists`, distinct same-title release separation), builds destination paths, validates formats, checks conflicts, supports filename edits. |
+| `core/organizer.py` | Reads metadata, resolves collaboration/collab-credit album artists for library metadata grouping, builds album-only destination paths (`Album/Track - Title`, never artist folders), validates formats, checks conflicts, supports filename edits. |
 | `core/vault_tiering.py` | Safe move/symlink helper with rollback journal used by the organizer and CLI. |
 | `core/audio_scoring/` | Read-only analysis engine, verdict classification, SQLite cache/job service, and `/api/scoring/*` router. |
 | `core/tagger.py` | MediaFile quality/ReplayGain tag writing, SQLite tag backup, revert, and rollback-all. |

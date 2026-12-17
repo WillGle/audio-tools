@@ -11,7 +11,7 @@ uv sync --extra dev
 uv run pytest -q
 ```
 
-Current result: **63 passed**.
+Current result: **66 passed**.
 
 Environment used for the latest run: Linux x86_64 (NixOS development host), Python 3.13, FFmpeg/ffprobe 8.1.3, FLAC 1.5.0. Chromaprint `fpcalc` 1.6.0 and `rsgain` were installed in the user Nix profile; pytest recognition tests mock `fpcalc` and AcoustID HTTP responses instead of depending on host tools, and tests requiring optional tools not on `PATH` gracefully skip or report missing tools. Real `fpcalc` flows were verified separately with local Playwright and in the Docker image (see below).
 
@@ -40,10 +40,13 @@ Coverage includes:
   - online lookup skipped on strong local match; network errors are reported without hiding local results
   - desktop launcher config, port selection, bundled-tool PATH, health identification, PyInstaller resource root
 - library and organizer:
+  - organizer moves tagged tracks directly under `<Album>/<Track> - <Title>` with no per-artist destination folders
+  - missing title/artist items stay `REVIEW` in place outside the album layout; missing album goes to root `Singles`
   - collaboration album without `ALBUMARTIST` groups under `Various Artists`
-  - explicit collaboration credit variants with a shared primary stay in one album folder; disjoint compatible credits group under `Various Artists`; conflicting totals/overlapping tracks stay separate; accent/NBSP variants collapse to the majority spelling
+  - explicit collaboration credit variants with a shared primary stay in one album group; disjoint compatible credits group under `Various Artists`; conflicting totals/overlapping tracks stay separate; accent/NBSP variants collapse to the majority spelling
   - single shared artist fallback
   - filename edit keeps album folder and stays conflict-checked
+  - apply prunes empty source folders, preserves sidecar folders, and rolls back restored paths
   - library scan groups collaboration albums and orders tracks
   - DSD files remain grouped as DSD
 
@@ -94,6 +97,8 @@ The new UI was checked in headless Chromium with Playwright at desktop and mobil
 - table scrolls inside its wrapper on small screens
 - all buttons and inputs have visible text or accessible names
 - font stacks prefer Vietnamese-capable fonts and organizer path boxes use the sans stack
+- plan review grouping by destination album folder, with metadata-less rows kept outside the album layout
+- zero-move notice when all eligible files are already aligned and remaining rows need metadata; failed preview clears the stale plan
 - latest recognition flow with real Chromaprint (`fpcalc` 1.6.0) in a temporary vault: startup auto-indexed the tagged library track; all four Settings toggles were checked by default; Settings rendered as two top-aligned columns on desktop with zero horizontal overflow at 390 px; the metadata editor auto-recognized an untagged copy at 100%; Organize per-row **Nhận diện Chromaprint** → **Điền metadata** and bulk **Nhận diện thiếu metadata** both applied metadata (2/2) and rebuilt the plan; zero console or page errors
 - an earlier recognition flow (index → metadata editor **Nhận diện bài hát** → **Điền vào form** → save) was also verified end-to-end with real Chromaprint in the Docker image at 1440 px and 390 px
 
@@ -114,7 +119,7 @@ python scripts/check_ui.py
 - PowerShell 5.1 scripts, the PyInstaller spec, and the Inno Setup script are built and smoke-tested on `windows-latest` by `.github/workflows/build.yml` (self-test, headless server health, static page, synthetic WAV analysis, silent install, in-place upgrade, silent uninstall keeping data). They are not compiled on the Linux development host.
 - Both workflow YAML files and `docker-compose.yml` parse as valid YAML.
 - Real `fpcalc` recognition test inside the Docker image: indexed a tagged FLAC and matched an untagged copy of the same audio at 100%, returning title/artist/album/year fields. The latest local Playwright smoke used the host-installed `fpcalc`; rebuild the Docker image to pick up the latest default-on toggles and organize-view recognition UI.
-- Python test suite: 63 passed, including desktop launcher tests, metadata editor tests, collaboration album grouping tests, recognition config/default tests, and recognition tests.
+- Python test suite: 66 passed, including desktop launcher tests, metadata editor tests, collaboration album grouping tests, album-only organizer tests, recognition config/default tests, and recognition tests.
 - The GitHub workflows run Python tests for 3.11 and 3.13, frontend checks, Docker build with health smoke check, multi-arch image publish to GHCR on main/tags, and Windows installer build/release attachment.
 
 ## Known limits

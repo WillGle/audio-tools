@@ -32,17 +32,19 @@ Quality results from `audio_scoring.sqlite` are attached only when engine signat
 ## Organizer destination layout
 
 ```text
-<AlbumArtist>/<Album>/<Track> - <Title>.<ext>
+<Album>/<Track> - <Title>.<ext>
 ```
 
-- Missing album -> `Singles`.
-- Missing title or artist -> item stays `REVIEW` and is not moved.
-- `ALBUMARTIST` fallback follows the same rules as library grouping.
+- Folders are created only for albums directly under the vault root; no `AlbumArtist/` or per-track artist folder is created.
+- `ALBUMARTIST` does not appear in the destination path. It is still resolved for library album grouping and metadata labels (see above).
+- Missing album -> root `Singles/`.
+- Missing title or artist -> item stays `REVIEW` and keeps its current path; it is not moved into an album folder.
 - Filename pattern default: `{track} - {title}`.
 - Supported fields: `{track}`, `{title}`, `{artist}`, `{album}`, `{disc}`. `{title}` is required. No path separators or extra format specs.
 - Track and disc numbers are zero-padded to two digits.
 - Disc 2 or higher adds `D02 - ` automatically when `{disc}` is not in the pattern.
 - Proposed filenames longer than 255 UTF-8 bytes are rejected.
+- Two releases with the same album title share the same destination folder; destination filename collisions stay `CONFLICT` and are never overwritten.
 
 ## Preview and edit
 
@@ -66,7 +68,7 @@ Status values:
 
 `POST /api/organize/edit` lets the user change the filename for one item. The folder part stays fixed, the extension must stay the same, and the source file stamp must still match. The plan is refreshed and conflicts are checked again.
 
-The UI groups plan items by album artist and album so collaboration albums are visible as one group. On `REVIEW` rows missing title or artist, **Nhận diện Chromaprint** shows candidates inline and **Điền metadata** applies one then rebuilds the preview; the plan header's **Nhận diện thiếu metadata (N)** batch processes the filtered list with progress/cancel, auto-filling strong matches (≥85%). Files are still only moved by **Áp dụng**. See [song-recognition.md](song-recognition.md).
+The UI groups plan items by their destination album folder, with files lacking metadata grouped under **Chưa đủ metadata — giữ nguyên** outside the album layout. On `REVIEW` rows missing title or artist, **Nhận diện Chromaprint** shows candidates inline and **Điền metadata** applies one then rebuilds the preview; the plan header's **Nhận diện thiếu metadata (N)** batch processes the filtered list with progress/cancel, auto-filling strong matches (≥85%). Files are still only moved by **Áp dụng**. See [song-recognition.md](song-recognition.md).
 
 ## Apply and rollback
 
@@ -87,7 +89,7 @@ Errors are collected per item. Partial success keeps local changes and the journ
 Limitations:
 
 - Sidecar files such as cover images, CUE sheets, logs, and playlists are not moved or deleted.
-- Empty folders are left in place.
+- Source folders left completely empty after moves are removed; folders containing untagged files or sidecars remain.
 - Moving a file changes its path and ctime; the quality result and recognition index entry are remapped in the database, but any external tool keyed by the old path will not know the new path.
 
 ## CLI

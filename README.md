@@ -5,7 +5,7 @@ Audio Tools is a small homelab web app for checking music file quality and organ
 Main features:
 
 - **Practical quality checks**: detect suspected upscaled Hi-Res files, bit-depth padding, lossy containers, corrupt files, and files that need review. Results include spectral evidence, an estimated source sample rate, a score, coverage, and a spectrogram.
-- **Album-centric organizer**: group albums by `ALBUMARTIST` and move them to `AlbumArtist/Album/Track - Title`. A collaboration album is not split into per-artist folders. If `ALBUMARTIST` is missing and tracks have different artists, the album goes under `Various Artists`.
+- **Album-centric organizer**: move tagged tracks into an album folder directly under the vault root using `<Album>/<Track> - <Title>`; no per-artist folders are created. Files missing title or artist metadata stay unchanged outside the album structure. Library album grouping still resolves collaboration credits via `ALBUMARTIST`, a shared primary artist, or `Various Artists`.
 - **Focused UI**: a compact top bar centers on the two main workspaces (`Kiểm tra`, `Sắp xếp`), with Library and Settings as utilities. Opening an album hides the top bar for a focus view. Opening a track shows a non-modal side panel with metadata, quality evidence, a separate spectrum tab with popup viewer, playback, and tagging.
 - **UI3 design system**: neutral light/dark tokens with one blue action accent; colors, spacing, type sizes, radii, and elevation come from `static/tokens.css`. The OpenBranch green theme is not used.
 - **Metadata editor**: reads tags directly from the file (including a raw-tag viewer), shows a filename-based suggestion when the title tag is missing, and edits title, artist, album artist, album, track/disc numbers, year, genre, and composer for FLAC/MP3/M4A/DSF/WAV. Saving a tag-only change refreshes the library while keeping an existing quality result attached.
@@ -173,25 +173,24 @@ Open **Sắp xếp**. The left side panel shows the current music root and holds
 Destination layout:
 
 ```text
-<AlbumArtist>/<Album>/<Track> - <Title>.<ext>
+<Album>/<Track> - <Title>.<ext>
 ```
 
 Rules:
 
-- `ALBUMARTIST` wins. Unicode/diacritic/whitespace variants of the same album artist collapse to the majority spelling (for example `Ngot` → `Ngọt`).
-- If tracks of one album carry inconsistent collaboration credit lists, they stay together: a shared primary artist is used (for example `Christopher Wong` when one track lists only the primary and another lists a longer credit), otherwise `Various Artists` when release metadata is compatible.
-- Genuinely different releases that reuse an album title stay separate when track totals/years conflict or track numbers overlap (for example two different albums named `22` or duplicate-format copies with overlapping tracks).
-- If `ALBUMARTIST` is missing and every track has the same artist, use that artist.
-- If `ALBUMARTIST` is missing and artists differ, use `Various Artists`.
-- Missing album goes to `Singles`.
-- Missing title or artist stays unchanged and is marked **Cần xem xét**; the app does not guess from filenames.
+- Tagged tracks go directly under `<Album>/` at the vault root; no `AlbumArtist/` folder is created.
+- Files missing title or artist stay unchanged where they are (outside organized album folders); the app does not guess from filenames.
+- Missing album tag goes to the root `Singles/` folder.
 - Files are never overwritten or re-encoded.
 - Discs numbered 2 or higher get a `D02 - ` prefix when `{disc}` is not in the pattern.
 - Preview supports per-track filename edits and conflict detection.
 - `REVIEW` rows missing title or artist can be recognized inline with **Nhận diện Chromaprint**; **Điền metadata** applies a candidate and rebuilds the preview. The plan header's **Nhận diện thiếu metadata (N)** button processes the filtered review list with progress and **Dừng**, auto-filling confirmed matches ≥85%. Recognition never moves files.
 - Apply only moves `READY` items and writes `.metadata_organize_rollback.json` before each move. **Khôi phục vị trí cũ** restores moves still in the journal.
+- After a move, old source folders left completely empty are pruned; folders containing untagged files or sidecar files remain untouched.
 - Cover images, CUE files, and other sidecar files are not moved.
 - Quality results are remapped to new paths after apply and rollback.
+
+Library album grouping ignores the destination layout and resolves `ALBUMARTIST` for metadata views: Unicode/diacritic/whitespace variants collapse to the majority spelling (`Ngot` → `Ngọt`); inconsistent collaboration credit lists stay together under a shared primary artist (for example `Christopher Wong`) or `Various Artists`; genuinely different releases sharing a title stay separate when track totals/years conflict or track numbers overlap. If `ALBUMARTIST` is missing, a shared track artist is used, otherwise `Various Artists`.
 
 CLI:
 
