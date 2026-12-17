@@ -21,6 +21,7 @@ const state = {
   libraryFilter: 'all',
   librarySearch: '',
   libraryUnassignedLimit: 12,
+  libraryAlbumLimit: 60,
   libraryListLimit: 200,
   libraryScroll: 0,
   albumId: null,
@@ -29,6 +30,7 @@ const state = {
   duplicatesLoading: false,
   duplicatesError: null,
   duplicatesTab: 'byte',
+  duplicatesVisibleCount: 30,
 
   qualityFilter: 'all',
   qualitySearch: '',
@@ -54,6 +56,7 @@ const state = {
   organizeRecognition: null,
   organizeBatch: null,
   organizeConflicts: null,
+  organizeVisibleCount: 80,
   organizeQualityOnly: false,
   organizeQualityJob: null,
   organizeQualityBusy: false,
@@ -152,6 +155,29 @@ const JOB_STATUS = {
 };
 
 const ACTIVE_JOB_STATUS = new Set(['QUEUED', 'SCANNING', 'RUNNING', 'CANCELLING']);
+const LAZY_PAGE_SIZE = { albums: 60, songs: 200, organize: 80, unassigned: 48 };
+
+let lazyMoreObserver = null;
+
+function observeLazyMore() {
+  if (lazyMoreObserver) {
+    lazyMoreObserver.disconnect();
+    lazyMoreObserver = null;
+  }
+  if (typeof IntersectionObserver === 'undefined') return;
+  const targets = $$('[data-lazy-more]');
+  if (!targets.length) return;
+  lazyMoreObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const target = entry.target;
+      lazyMoreObserver.unobserve(target);
+      const button = target.matches('[data-action]') ? target : $('[data-action]', target);
+      if (button && !button.disabled) button.click();
+    }
+  }, { rootMargin: '500px 0px' });
+  targets.forEach((target) => lazyMoreObserver.observe(target));
+}
 
 /* --------------------------------------------------------------------------
  * Helpers
@@ -236,7 +262,7 @@ function coverHtml(album) {
   const url = `/api/cover?filepath=${encodeURIComponent(first)}`;
   return `<div class="album-cover" aria-hidden="true">
     <span>${esc(label)}</span>
-    <img src="${esc(url)}" alt="" loading="lazy" onerror="this.remove()">
+    <img src="${esc(url)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
   </div>`;
 }
 
@@ -457,6 +483,7 @@ async function refreshLibrary(force = true) {
 async function loadDuplicates(force = false) {
   state.duplicatesLoading = true;
   state.duplicatesError = null;
+  state.duplicatesVisibleCount = 30;
   renderLibraryView();
   try {
     state.duplicates = await api(`/api/duplicates${force ? '?refresh=true' : ''}`);
@@ -674,6 +701,7 @@ function render() {
     else renderLibraryView();
   } else if (state.view === 'organize') renderOrganizeView();
   else renderSettingsView();
+  observeLazyMore();
 }
 
 function renderFatal(error) {
@@ -912,7 +940,8 @@ function renderQualityTable() {
         <tbody>${rows}</tbody>
       </table>
     </div>
-    ${tracks.length > shown.length ? `<div class="row"><button class="wt-button" type="button" data-action="load-more-quality">Hiển thị thêm ${Math.min(100, tracks.length - shown.length)} tệp</button></div>` : ''}`;
+    ${tracks.length > shown.length ? `<div class="row lazy-more" data-lazy-more><button class="wt-button" type="button" data-action="load-more-quality">Hiển thị thêm ${Math.min(100, tracks.length - shown.length)} tệp</button><span class="wt-meta">Còn ${tracks.length - shown.length} tệp</span></div>` : ''}`;
+  observeLazyMore();
 }
 
 /* --------------------------------------------------------------------------
@@ -975,8 +1004,8 @@ function unassignedTracksHtml(tracks) {
         </span>
       </button>`).join('')}
     </div>
-    ${tracks.length > shown.length ? `<div class="row">
-      <button type="button" class="wt-button wt-small" data-action="show-more-unassigned">Hiển thị thêm ${Math.min(48, tracks.length - shown.length)} tệp</button>
+    ${tracks.length > shown.length ? `<div class="row lazy-more" data-lazy-more>
+      <button type="button" class="wt-button wt-small" data-action="show-more-unassigned">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.unassigned, tracks.length - shown.length)} tệp</button>
       <span class="wt-meta">Còn ${tracks.length - shown.length} tệp — dùng tìm kiếm để thu hẹp.</span>
     </div>` : ''}
   </section>`;
@@ -1039,9 +1068,13 @@ function renderLibraryView() {
         <span class="wt-meta" id="library-count"></span>
       </div>
       <div id="${state.libraryMode === 'songs' ? 'library-songs-container' : 'library-grid-container'}"></div>`}`;
-  if (state.libraryMode === 'duplicates') return;
+  if (state.libraryMode === 'duplicates') {
+    observeLazyMore();
+    return;
+  }
   if (state.libraryMode === 'songs') renderLibrarySongs();
   else renderLibraryGrid();
+  observeLazyMore();
 }
 
 function fmtTrackDate(ns) {
@@ -1094,6 +1127,7 @@ function renderLibrarySongs() {
       <h3>Không có bài phù hợp</h3>
       <p>Thử xoá bộ lọc hoặc từ khoá tìm kiếm, hoặc làm mới thư viện nếu vừa thay đổi tệp.</p>
     </div>`;
+    observeLazyMore();
     return;
   }
   const shown = sorted.slice(0, state.libraryListLimit);
@@ -1136,10 +1170,11 @@ function renderLibrarySongs() {
         </tbody>
       </table>
     </div>
-    ${sorted.length > shown.length ? `<div class="row library-more">
-      <button type="button" class="wt-button" data-action="show-more-library-songs">Hiển thị thêm ${Math.min(200, sorted.length - shown.length)} tệp</button>
+    ${sorted.length > shown.length ? `<div class="row library-more lazy-more" data-lazy-more>
+      <button type="button" class="wt-button" data-action="show-more-library-songs">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.songs, sorted.length - shown.length)} tệp</button>
       <span class="wt-meta">Còn ${sorted.length - shown.length} tệp — dùng tìm kiếm để thu hẹp.</span>
     </div>` : ''}`;
+  observeLazyMore();
 }
 
 function renderLibraryGrid() {
@@ -1147,9 +1182,11 @@ function renderLibraryGrid() {
   if (!container) return;
   const albums = filteredAlbums();
   const unassigned = filteredUnassignedTracks();
+  const shownAlbums = albums.slice(0, state.libraryAlbumLimit);
+  const albumsRemaining = albums.length - shownAlbums.length;
   const count = $('#library-count');
   if (count) count.textContent = `${albums.length} album${unassigned.length ? ` · ${unassigned.length} tệp chưa gắn album` : ''}`;
-  const albumsHtml = albums.length ? `<div class="album-grid">${albums.map((album) => `
+  const albumsGrid = shownAlbums.length ? `<div class="album-grid">${shownAlbums.map((album) => `
     <button type="button" class="album-card" data-action="open-album" data-album="${esc(album.id)}">
       ${coverHtml(album)}
       <span class="album-copy">
@@ -1161,13 +1198,19 @@ function renderLibraryGrid() {
           ${albumQualityBadges(album)}
         </span>
       </span>
-    </button>`).join('')}</div>` : (unassigned.length
+    </button>`).join('')}</div>` : '';
+  const albumsMore = albumsRemaining > 0 ? `<div class="row lazy-more" data-lazy-more>
+    <button type="button" class="wt-button" data-action="show-more-library-albums">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.albums, albumsRemaining)} album</button>
+    <span class="wt-meta">Còn ${albumsRemaining} album</span>
+  </div>` : '';
+  const albumsHtml = albums.length ? `${albumsGrid}${albumsMore}` : (unassigned.length
     ? '<div class="notice info"><span>Không có album phù hợp. Các tệp chưa gắn album khớp tìm kiếm nằm bên dưới.</span></div>'
     : `<div class="empty-state">
       <h3>Không có album phù hợp</h3>
       <p>Thử xoá bộ lọc hoặc từ khoá tìm kiếm, hoặc làm mới thư viện nếu vừa thay đổi tệp.</p>
     </div>`);
   container.innerHTML = `${albumsHtml}${unassignedTracksHtml(unassigned)}`;
+  observeLazyMore();
 }
 
 const DUPLICATE_DECISION_LABELS = {
@@ -1239,10 +1282,18 @@ function renderDuplicatesView() {
     ['meta', 'Trùng metadata', dup.meta_duplicates_count || 0],
   ];
   const tabHtml = tabs.map(([key, label, n]) => `<button type="button" class="chip" data-action="duplicates-tab" data-tab="${key}" aria-pressed="${state.duplicatesTab === key}">${label} <span class="chip-count">${n}</span></button>`).join('');
+  const limit = state.duplicatesVisibleCount;
+  const duplicatesMoreHtml = (total) => total > limit
+    ? `<div class="row lazy-more" data-lazy-more>
+      <button type="button" class="wt-button" data-action="show-more-duplicates">Hiển thị thêm ${Math.min(30, total - limit)} nhóm</button>
+      <span class="wt-meta">Đang hiển thị ${limit}/${total} nhóm</span>
+    </div>` : '';
   let groups = '';
+  let moreHtml = '';
   if (state.duplicatesTab === 'byte') {
     const list = dup.byte_duplicates || [];
-    groups = list.length ? list.map((group, index) => `
+    moreHtml = duplicatesMoreHtml(list.length);
+    groups = list.length ? list.slice(0, limit).map((group, index) => `
       <div class="wt-surface duplicate-group">
         <div class="row-between">
           <div>
@@ -1257,7 +1308,8 @@ function renderDuplicatesView() {
       </div>`).join('') : '<div class="empty-state"><p>Không có bản trùng từng byte.</p></div>';
   } else if (state.duplicatesTab === 'name') {
     const list = dup.name_duplicates || [];
-    groups = list.length ? list.map((group) => `
+    moreHtml = duplicatesMoreHtml(list.length);
+    groups = list.length ? list.slice(0, limit).map((group) => `
       <div class="wt-surface duplicate-group">
         <div class="row-between">
           <div>
@@ -1271,7 +1323,8 @@ function renderDuplicatesView() {
       </div>`).join('') : '<div class="empty-state"><p>Không có tệp trùng tên ở thư mục khác nhau.</p></div>';
   } else {
     const list = dup.meta_duplicates || [];
-    groups = list.length ? list.map((group) => `
+    moreHtml = duplicatesMoreHtml(list.length);
+    groups = list.length ? list.slice(0, limit).map((group) => `
       <div class="wt-surface duplicate-group">
         <div class="row-between">
           <div><strong>${esc(group.artist)} — ${esc(group.title)}</strong>
@@ -1295,7 +1348,7 @@ function renderDuplicatesView() {
         <button type="button" class="wt-button wt-small" data-action="rollback-dupes">Hoàn tác lưu trữ</button>
       </div>
     </div>
-    <div class="stack">${groups}</div>`;
+    <div class="stack">${groups}${moreHtml}</div>`;
 }
 
 function renderAlbumView() {
@@ -1645,6 +1698,7 @@ async function reloadOrganizePlan() {
     state.organizePlan = plan;
     state.editPath = null;
     state.editValue = '';
+    state.organizeVisibleCount = LAZY_PAGE_SIZE.organize;
     await refreshOrganizeConflicts();
     if (state.view === 'organize') renderOrganizeView();
   } catch (e) {
@@ -1947,20 +2001,34 @@ function filteredOrganizeItems() {
   });
 }
 
+function organizeGroupKey(item) {
+  const destFolder = item.dest_path ? item.dest_path.split('/')[0] : '';
+  return destFolder || '__review__';
+}
+
 function renderOrganizeGroups() {
   const container = $('#organize-groups-container');
   if (!container) return;
-  const items = filteredOrganizeItems();
-  if (!items.length) {
+  const allItems = filteredOrganizeItems();
+  if (!allItems.length) {
     container.innerHTML = `<div class="empty-state"><p>Không có tệp phù hợp với bộ lọc hiện tại.</p></div>`;
+    observeLazyMore();
     return;
+  }
+  const items = allItems.slice(0, state.organizeVisibleCount);
+  const hiddenCount = allItems.length - items.length;
+  const groupTotals = new Map();
+  for (const item of allItems) {
+    const key = organizeGroupKey(item);
+    groupTotals.set(key, (groupTotals.get(key) || 0) + 1);
   }
   const groups = new Map();
   for (const item of items) {
+    const key = organizeGroupKey(item);
     const destFolder = item.dest_path ? item.dest_path.split('/')[0] : '';
-    const key = destFolder || '__review__';
     if (!groups.has(key)) {
       groups.set(key, {
+        key,
         label: destFolder || 'Chưa đủ metadata — giữ nguyên',
         reviewOnly: !destFolder,
         items: [],
@@ -1972,11 +2040,16 @@ function renderOrganizeGroups() {
     (a.reviewOnly ? 1 : 0) - (b.reviewOnly ? 1 : 0) || a.label.localeCompare(b.label, 'vi'));
   const conflictMap = organizeConflictMap();
   const renderedConflictDests = new Set();
-  container.innerHTML = orderedGroups.map((group) => `
+  const groupsHtml = orderedGroups.map((group) => {
+    const totalInGroup = groupTotals.get(group.key) || group.items.length;
+    const countLabel = group.items.length < totalInGroup
+      ? `${group.items.length}/${totalInGroup} tệp`
+      : `${group.items.length} tệp`;
+    return `
     <div class="organize-group">
       <div class="organize-group-head">
         <h3>${esc(group.label)}</h3>
-        <span class="wt-meta">${group.items.length} tệp</span>
+        <span class="wt-meta">${countLabel}</span>
       </div>
       ${group.items.map((item) => {
         const status = ORGANIZE_STATUS[item.status] || { label: item.status, tone: 'muted' };
@@ -2024,7 +2097,14 @@ function renderOrganizeGroups() {
           ${organizeRecognitionPanel(item)}
         </div>`;
       }).join('')}
-    </div>`).join('');
+    </div>`;
+  }).join('');
+  const moreHtml = hiddenCount > 0 ? `<div class="row lazy-more" data-lazy-more>
+    <button type="button" class="wt-button" data-action="organize-show-more">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.organize, hiddenCount)} tệp</button>
+    <span class="wt-meta">Đang hiển thị ${items.length}/${allItems.length} tệp</span>
+  </div>` : '';
+  container.innerHTML = `${groupsHtml}${moreHtml}`;
+  observeLazyMore();
 }
 
 /* --------------------------------------------------------------------------
@@ -2999,7 +3079,7 @@ function renderDrawerBody() {
           <button type="button" class="wt-button wt-small" data-action="open-spectrogram" data-path="${esc(track.path)}" data-title="${esc(track.title)}">Mở popup</button>
         </div>
         <button type="button" class="spectrogram-trigger" data-action="open-spectrogram" data-path="${esc(track.path)}" data-title="${esc(track.title)}" aria-label="Mở popup phổ tần của ${esc(track.title)}">
-          <img class="spectrogram" alt="Phổ tần của ${esc(track.title)}" src="${src}">
+          <img class="spectrogram" alt="Phổ tần của ${esc(track.title)}" src="${src}" loading="lazy" decoding="async">
           <span class="spectrogram-hint">Phóng to</span>
         </button>
         <p class="field-help">Ảnh phổ do FFmpeg tạo từ tệp; đọc cùng các chỉ số ở tab Chất lượng.</p>
@@ -3131,19 +3211,24 @@ async function runAction(action, el, event) {
     case 'library-filter': {
       state.libraryFilter = el.dataset.filter;
       state.libraryUnassignedLimit = 12;
-      state.libraryListLimit = 200;
+      state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
+      state.libraryListLimit = LAZY_PAGE_SIZE.songs;
       renderLibraryView();
       return;
     }
     case 'show-more-unassigned':
-      state.libraryUnassignedLimit += 48;
+      state.libraryUnassignedLimit += LAZY_PAGE_SIZE.unassigned;
+      renderLibraryGrid();
+      return;
+    case 'show-more-library-albums':
+      state.libraryAlbumLimit += LAZY_PAGE_SIZE.albums;
       renderLibraryGrid();
       return;
     case 'library-sort': {
       const sort = el.dataset.sort;
       if (!['az', 'za', 'recent'].includes(sort)) return;
       state.librarySort = sort;
-      state.libraryListLimit = 200;
+      state.libraryListLimit = LAZY_PAGE_SIZE.songs;
       $$('#view [data-action="library-sort"]').forEach((btn) => {
         btn.setAttribute('aria-pressed', String(btn.dataset.sort === sort));
       });
@@ -3151,12 +3236,13 @@ async function runAction(action, el, event) {
       return;
     }
     case 'show-more-library-songs':
-      state.libraryListLimit += 200;
+      state.libraryListLimit += LAZY_PAGE_SIZE.songs;
       renderLibrarySongs();
       return;
     case 'set-library-mode': {
       state.libraryMode = el.dataset.mode;
-      if (state.libraryMode === 'songs') state.libraryListLimit = 200;
+      if (state.libraryMode === 'songs') state.libraryListLimit = LAZY_PAGE_SIZE.songs;
+      if (state.libraryMode === 'albums') state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
       if (state.libraryMode === 'duplicates' && !state.duplicates && !state.duplicatesLoading) {
         await loadDuplicates(false);
         return;
@@ -3169,6 +3255,11 @@ async function runAction(action, el, event) {
       return;
     case 'duplicates-tab':
       state.duplicatesTab = el.dataset.tab;
+      state.duplicatesVisibleCount = 30;
+      renderLibraryView();
+      return;
+    case 'show-more-duplicates':
+      state.duplicatesVisibleCount += 30;
       renderLibraryView();
       return;
     case 'archive-byte-dupes': {
@@ -3408,7 +3499,12 @@ async function runAction(action, el, event) {
       return;
     case 'organize-filter':
       state.organizeFilter = el.dataset.filter;
+      state.organizeVisibleCount = LAZY_PAGE_SIZE.organize;
       renderOrganizeView();
+      return;
+    case 'organize-show-more':
+      state.organizeVisibleCount += LAZY_PAGE_SIZE.organize;
+      renderOrganizeGroups();
       return;
     case 'organize-edit': {
       state.editPath = el.dataset.path;
@@ -3693,7 +3789,8 @@ function bindEvents() {
     if (id === 'library-search') {
       state.librarySearch = value;
       state.libraryUnassignedLimit = 12;
-      state.libraryListLimit = 200;
+      state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
+      state.libraryListLimit = LAZY_PAGE_SIZE.songs;
       if (state.libraryMode === 'songs') renderLibrarySongs();
       else renderLibraryGrid();
     } else if (id === 'drawer-picker-search') {
@@ -3707,6 +3804,7 @@ function bindEvents() {
       renderQualityTable();
     } else if (id === 'organize-search') {
       state.organizeSearch = value;
+      state.organizeVisibleCount = LAZY_PAGE_SIZE.organize;
       renderOrganizeGroups();
     } else if (id === 'organize-edit-input') {
       state.editValue = value;
@@ -3772,6 +3870,7 @@ function bindEvents() {
     state.organizeConflicts = null;
     state.organizeQualityOnly = false;
     state.organizeQualityJob = null;
+    state.organizeVisibleCount = LAZY_PAGE_SIZE.organize;
     state.editPath = null;
     state.editValue = '';
     renderOrganizeView();

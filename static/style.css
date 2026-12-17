@@ -1112,6 +1112,8 @@ p {
   cursor: pointer;
   text-align: left;
   box-shadow: var(--shadow-sm);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px;
 }
 
 .album-card:hover {
@@ -1420,6 +1422,8 @@ p {
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--line);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 170px;
 }
 
 .organize-row:first-child {
@@ -2153,6 +2157,10 @@ body.modal-open {
   margin-top: var(--space-1);
 }
 
+.lazy-more {
+  margin-top: var(--space-3);
+}
+
 .library-more {
   margin-top: var(--space-3);
 }
@@ -2170,6 +2178,8 @@ body.modal-open {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-4);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 200px;
 }
 
 .duplicate-file {

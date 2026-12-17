@@ -229,7 +229,8 @@ def get_spectrogram(filepath: str):
         success = generate_spectrogram_image(str(p), str(out_png))
         if not success or not out_png.exists():
             raise HTTPException(status_code=500, detail='Không thể tạo biểu đồ spectrogram')
-    return FileResponse(out_png, media_type='image/png')
+    return FileResponse(out_png, media_type='image/png',
+                        headers={'Cache-Control': 'private, max-age=3600'})
 
 
 @app.get('/api/cover')
@@ -240,7 +241,8 @@ def get_cover(filepath: str):
         candidate = (p.parent / name).resolve()
         if candidate.is_file() and candidate.is_relative_to(ROOT_DIR.resolve()):
             media = 'image/png' if candidate.suffix.lower() == '.png' else 'image/jpeg'
-            return FileResponse(str(candidate), media_type=media)
+            return FileResponse(str(candidate), media_type=media,
+                                headers={'Cache-Control': 'private, max-age=300'})
     raise HTTPException(status_code=404, detail='Không có ảnh bìa')
 
 
