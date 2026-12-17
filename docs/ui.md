@@ -58,6 +58,7 @@ The page placement is optimized for checking files and organizing albums:
 - Each plan row shows two labeled path boxes: **Hiện tại** (neutral, original path) and **Đề xuất** (accent-tinted proposed destination), plus the status badge, reason, and rename action. Unchanged proposals return to the neutral style.
 - `REVIEW` rows have an inline **Nhận diện Chromaprint** button (it runs automatically only in the metadata editor). Results expand beneath the row with source badge (`Thư viện` or `AcoustID`), match percentage, title/artist/album/year, and **Điền metadata**, which writes the candidate, refreshes the library, and rebuilds the plan.
 - When visible `REVIEW` rows are missing title or artist, the plan header shows **Nhận diện thiếu metadata (N)**. After confirmation it processes the filtered list one by one with a progress bar and **Dừng** button; candidates with ≥85% match are applied automatically, weaker matches are counted as not confident and left for manual review, and the plan rebuilds at the end. The buttons are disabled when recognition is off or `fpcalc` is unavailable, and the batch waits while the startup index is running.
+- If a preview has zero `READY` items, a notice explains that files are already in place and/or held in `Cần xem xét` for missing metadata. Starting a new preview clears the previous plan; a failed preview (for example a path outside the vault) shows the error with no stale plan left to apply.
 - On mobile the side panel and plan stack in one column.
 
 ### Thư viện and album focus

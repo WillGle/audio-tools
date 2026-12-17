@@ -43,7 +43,7 @@ Quality results from `audio_scoring.sqlite` are attached only when engine signat
 
 ## Preview and edit
 
-`POST /api/organize/preview` scans the selected folder or the whole vault and builds a plan saved in `metadata_organize_plan.json`.
+`POST /api/organize/preview` scans the selected folder or the whole vault and builds a plan saved in `metadata_organize_plan.json`. The folder may be relative, an absolute path inside the vault, or the vault root itself; the root is treated the same as leaving the folder empty.
 
 Each item contains:
 

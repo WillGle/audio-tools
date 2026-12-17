@@ -106,7 +106,7 @@ The vault itself stores `.metadata_organize_rollback.json` for organizer undo an
 
 ## Safety boundaries
 
-- All file API paths resolve through `core.paths.vault_path`, which rejects paths outside `HIRES_VAULT_DIR` and symlink escapes.
+- All file API paths resolve through `core.paths.vault_path`, which rejects paths outside `HIRES_VAULT_DIR`, the vault root as a file path, and symlink escapes. Directory selection uses `core.paths.vault_folder`, which applies the same containment checks but allows the vault root itself.
 - Directory traversal skips symlinks and internal directories.
 - Organizer apply validates source stamps and destination conflicts before moving; `execute_tiering` writes rollback intent before each move and refuses overwrites.
 - Moving a file remaps its saved quality result to the new path and updates file stats.
