@@ -60,11 +60,15 @@ const state = {
   organizeQualityOnly: false,
   organizeQualityJob: null,
   organizeQualityBusy: false,
+  organizeQualityToken: null,
   organizeResolving: false,
+  organizeApplying: false,
+  organizeRecognitionToken: null,
 
   drawerOpen: false,
   trackPath: null,
   trackDetail: null,
+  drawerResult: null,
   drawerLoading: false,
   drawerError: null,
   drawerTab: 'overview',
@@ -1452,6 +1456,54 @@ const ORGANIZE_STATUS = {
   CONFLICT: { label: 'Trùng đích', tone: 'danger' },
 };
 
+function organizeBatchRunning() {
+  return Boolean(state.organizeBatch && state.organizeBatch.running);
+}
+
+function organizeMutationBlocked() {
+  return Boolean(
+    state.organizeBusy || state.organizeApplying || state.organizeQualityBusy ||
+    state.organizeResolving || organizeBatchRunning() || state.organizeRecognizingPath
+  );
+}
+
+function cancelOrganizeQualityJob() {
+  const job = state.organizeQualityJob;
+  if (job && job.id && isActiveJob(job.status)) {
+    api(`/api/scoring/jobs/${encodeURIComponent(job.id)}/cancel`, {
+      method: 'POST', body: {},
+    }).catch(() => {});
+  }
+  state.organizeQualityToken = null;
+  state.organizeQualityJob = null;
+  state.organizeQualityBusy = false;
+}
+
+function resetOrganizePlanState() {
+  if (state.organizeBatch && state.organizeBatch.running) state.organizeBatch.cancel = true;
+  else state.organizeBatch = null;
+  cancelOrganizeQualityJob();
+  state.organizePlan = null;
+  state.organizeConflicts = null;
+  state.organizeQualityOnly = false;
+  state.organizeVisibleCount = LAZY_PAGE_SIZE.organize;
+  state.editPath = null;
+  state.editValue = '';
+  state.organizeRecognition = null;
+  state.organizeRecognizingPath = null;
+  state.organizeRecognitionToken = null;
+}
+
+function clearOrganizePlanForExternalChange(
+  title = 'Kế hoạch sắp xếp đã cũ',
+  text = 'Tệp vừa thay đổi; hãy tạo bản xem trước mới trước khi áp dụng.'
+) {
+  const hadPlan = Boolean(state.organizePlan || state.organizeConflicts || state.organizeBatch);
+  resetOrganizePlanState();
+  if (hadPlan && title) state.organizeMessage = { tone: 'info', title, text };
+  return hadPlan;
+}
+
 function renderOrganizeView() {
   const plan = state.organizePlan;
   const counts = plan ? plan.counts : null;
@@ -1459,16 +1511,27 @@ function renderOrganizeView() {
   const conflictCounts = (state.organizeConflicts && state.organizeConflicts.counts) || {};
   const actionableConflicts = conflictGroups.filter((group) => group.status === 'ready');
   const conflictFileTotal = conflictCounts.files || conflictGroups.reduce((sum, group) => sum + (group.files || []).length, 0);
-  const missingReview = plan ? plan.items.filter((item) => item.status === 'REVIEW' && (!item.title || !item.artist)).length : 0;
+  const missingReviewItems = plan
+    ? filteredOrganizeItems().filter((item) => item.status === 'REVIEW' && (!item.title || !item.artist))
+    : [];
+  const missingReview = missingReviewItems.length;
+  const missingReviewPlan = plan
+    ? plan.items.filter((item) => item.status === 'REVIEW' && (!item.title || !item.artist)).length
+    : 0;
   const rec = state.recognition || {};
-  const recBusy = Boolean(state.organizeBatch && state.organizeBatch.running);
+  const recBusy = organizeBatchRunning();
   const indexRunning = Boolean(rec.index && rec.index.running);
-  const recBlocked = rec.enabled === false || rec.fpcalc_available === false || recBusy || indexRunning;
+  const actionBlocked = Boolean(
+    state.organizeApplying || state.organizeQualityBusy || state.organizeResolving ||
+    recBusy || state.organizeRecognizingPath
+  );
+  const recBlocked = rec.enabled === false || rec.fpcalc_available === false || recBusy
+    || indexRunning || actionBlocked || !missingReview;
   const recButtonLabel = recBusy ? 'Đang nhận diện…'
     : indexRunning ? 'Chromaprint đang lập chỉ mục…'
       : `Nhận diện thiếu metadata (${missingReview})`;
   const planHint = plan && counts && counts.READY === 0
-    ? `<div class="notice info plan-hint"><span>Không có tệp nào cần di chuyển hoặc đổi tên.${counts.UNCHANGED ? ` ${counts.UNCHANGED} tệp đã đúng vị trí.` : ''}${counts.REVIEW ? ` ${counts.REVIEW} tệp Cần xem xét được giữ nguyên bên ngoài${missingReview ? ` (${missingReview} thiếu metadata)` : ''}; hãy bổ sung metadata rồi xem trước lại.` : ''}</span></div>`
+    ? `<div class="notice info plan-hint"><span>Không có tệp nào cần di chuyển hoặc đổi tên.${counts.UNCHANGED ? ` ${counts.UNCHANGED} tệp đã đúng vị trí.` : ''}${counts.REVIEW ? ` ${counts.REVIEW} tệp Cần xem xét được giữ nguyên bên ngoài${missingReviewPlan ? ` (${missingReviewPlan} thiếu metadata)` : ''}; hãy bổ sung metadata rồi xem trước lại.` : ''}</span></div>`
     : '';
   $('#view').innerHTML = `
     <div class="page-head">
@@ -1498,10 +1561,10 @@ function renderOrganizeView() {
               <span class="field-help">Biến: {track}, {title}, {artist}, {album}, {disc}. Bắt buộc có {title}; đuôi file giữ tự động.</span>
             </label>
             <div class="stack-sm">
-              <button class="wt-button wt-primary" type="submit" id="organize-preview" ${state.organizeBusy ? 'disabled' : ''}>
+              <button class="wt-button wt-primary" type="submit" id="organize-preview" ${state.organizeBusy || actionBlocked ? 'disabled' : ''}>
                 ${state.organizeBusy ? '<span class="wt-spinner" aria-hidden="true"></span>Đang đọc metadata…' : 'Đọc metadata &amp; xem trước'}
               </button>
-              <button class="wt-button" type="button" data-action="organize-rollback">Khôi phục vị trí cũ</button>
+              <button class="wt-button" type="button" data-action="organize-rollback" ${state.organizeBusy || actionBlocked ? 'disabled' : ''}>Khôi phục vị trí cũ</button>
             </div>
           </form>
         </section>
@@ -1531,7 +1594,7 @@ function renderOrganizeView() {
               ${plan && missingReview ? `<button class="wt-button" type="button" data-action="organize-recognize-batch" ${recBlocked ? 'disabled' : ''}>
                 ${recBusy ? '<span class="wt-spinner" aria-hidden="true"></span>' : ''}${recButtonLabel}
               </button>` : ''}
-              <button class="wt-button wt-primary" type="button" data-action="organize-apply" ${counts && counts.READY > 0 ? '' : 'disabled'}>
+              <button class="wt-button wt-primary" type="button" data-action="organize-apply" ${counts && counts.READY > 0 && !actionBlocked ? '' : 'disabled'}>
                 Áp dụng${counts ? ` (${counts.READY})` : ''}
               </button>
             </div>
@@ -1549,10 +1612,10 @@ function renderOrganizeView() {
               <input id="organize-search" type="search" value="${esc(state.organizeSearch)}" placeholder="Lọc kế hoạch…">
             </label>
             ${conflictGroups.length ? `<div class="conflict-tools">
-              <button type="button" class="wt-button wt-small" data-action="organize-quality-check" ${state.organizeQualityBusy ? 'disabled' : ''}>
+              <button type="button" class="wt-button wt-small" data-action="organize-quality-check" ${actionBlocked ? 'disabled' : ''}>
                 ${state.organizeQualityBusy ? '<span class="wt-spinner" aria-hidden="true"></span>Đang quick check…' : `Quick check chất lượng (${conflictFileTotal} tệp)`}
               </button>
-              ${actionableConflicts.length ? `<button type="button" class="wt-button wt-small wt-danger-quiet" data-action="organize-conflict-cleanup" ${state.organizeQualityBusy || state.organizeResolving ? 'disabled' : ''}>Dọn bản kém (${actionableConflicts.length} nhóm)</button>` : ''}
+              ${actionableConflicts.length ? `<button type="button" class="wt-button wt-small wt-danger-quiet" data-action="organize-conflict-cleanup" ${actionBlocked ? 'disabled' : ''}>Dọn bản kém (${actionableConflicts.length} nhóm)</button>` : ''}
               <label class="row conflict-filter"><input id="organize-quality-only" type="checkbox" ${state.organizeQualityOnly ? 'checked' : ''}> <span class="wt-meta">Chỉ hiện trùng đích có thể dọn theo chất lượng (${actionableConflicts.length})</span></label>
             </div>` : ''}
           </div>
@@ -1609,11 +1672,13 @@ function renderOrganizeBatchStatus() {
     return;
   }
   const pct = batch.total ? Math.round((batch.done / batch.total) * 100) : 0;
-  container.innerHTML = `<div class="notice ${batch.running ? 'info' : (batch.identified ? 'success' : 'info')}">
+  const title = batch.running ? `Đang nhận diện Chromaprint ${batch.done}/${batch.total} bài…`
+    : batch.cancelled ? 'Đã dừng nhận diện Chromaprint' : 'Nhận diện Chromaprint hoàn tất';
+  container.innerHTML = `<div class="notice ${batch.running ? 'info' : (batch.cancelled ? 'warn' : (batch.identified ? 'success' : 'info'))}">
     <div class="stack-sm">
       <div class="batch-status-head">
-        <span class="batch-status-title">${batch.running ? `Đang nhận diện Chromaprint ${batch.done}/${batch.total} bài…` : 'Nhận diện Chromaprint đã dừng'}</span>
-        ${batch.running ? '<button type="button" class="wt-button wt-small batch-stop-btn" data-action="organize-batch-cancel">Dừng</button>' : ''}
+        <span class="batch-status-title">${esc(title)}</span>
+        ${batch.running ? `<button type="button" class="wt-button wt-small batch-stop-btn" data-action="organize-batch-cancel" ${batch.cancel ? 'disabled' : ''}>${batch.cancel ? 'Đang dừng…' : 'Dừng'}</button>` : ''}
       </div>
       <div class="progress" role="progressbar" aria-label="Tiến độ nhận diện Chromaprint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
       <span class="wt-meta batch-status-meta">Đã điền metadata: ${batch.identified} · Chưa đủ chắc chắn: ${batch.skipped} · Lỗi: ${batch.failed}${batch.current ? ` · Đang xử lý: ${esc(batch.current)}` : ''}</span>
@@ -1629,7 +1694,7 @@ function organizeRecognitionPanel(item) {
   }
   let html = `<div class="organize-recognition">`;
   if (rec.error) {
-    html += `<div class="notice danger"><span>${esc(rec.error)}</span></div></div>`;
+    html += `<div class="row-between"><div class="notice danger"><span>${esc(rec.error)}</span></div><button type="button" class="wt-button wt-small" data-action="organize-recognition-close">Đóng</button></div></div>`;
     return html;
   }
   const meta = rec.meta || {};
@@ -1642,7 +1707,7 @@ function organizeRecognitionPanel(item) {
     if (idx.index && idx.index.running) hints.push('thư viện đang lập chỉ mục');
     else if (!(idx.indexed_count > 0)) hints.push('thư viện chưa có chỉ mục');
     if (!online.configured) hints.push('chưa cấu hình AcoustID client key');
-    html += `<div class="notice info"><span>Không tìm thấy bài hát khớp.${hints.length ? ` Gợi ý: ${esc(hints.join('; '))}.` : ''}</span></div>`;
+    html += `<div class="row-between"><div class="notice info"><span>Không tìm thấy bài hát khớp.${hints.length ? ` Gợi ý: ${esc(hints.join('; '))}.` : ''}</span></div><button type="button" class="wt-button wt-small" data-action="organize-recognition-close">Đóng</button></div>`;
   } else {
     html += `<div class="row-between"><span class="wt-meta">Kết quả Chromaprint</span><button type="button" class="wt-button wt-small" data-action="organize-recognition-close">Đóng</button></div>`;
     html += `<div class="recognition-results">${candidates.map((candidate, index) => {
@@ -1665,12 +1730,25 @@ function organizeRecognitionPanel(item) {
 }
 
 async function recognizeOrganizeItem(path) {
-  if (!path || state.organizeRecognizingPath) return;
+  if (!path) return;
+  if (state.organizeRecognizingPath) {
+    if (state.organizeRecognizingPath !== path) {
+      toast('Đang nhận diện một bài khác; hãy đợi hoàn tất.', 'info');
+    }
+    return;
+  }
+  if (state.organizeApplying || state.organizeQualityBusy || state.organizeResolving || organizeBatchRunning()) {
+    toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất.', 'warn');
+    return;
+  }
+  const token = {};
+  state.organizeRecognitionToken = token;
   state.organizeRecognizingPath = path;
   state.organizeRecognition = { path, loading: true, candidates: [], meta: null, error: null };
   renderOrganizeGroups();
   try {
     const res = await api('/api/recognize', { method: 'POST', body: { filepath: path, online: true } });
+    if (state.organizeRecognitionToken !== token) return;
     state.organizeRecognition = {
       path, loading: false, candidates: res.candidates || [], meta: res, error: null,
     };
@@ -1679,22 +1757,30 @@ async function recognizeOrganizeItem(path) {
       scheduleRecognitionPoll();
     }
   } catch (e) {
+    if (state.organizeRecognitionToken !== token) return;
     state.organizeRecognition = {
       path, loading: false, candidates: [], meta: null, error: e.message,
     };
   } finally {
-    state.organizeRecognizingPath = null;
-    if (state.view === 'organize') renderOrganizeGroups();
+    if (state.organizeRecognitionToken === token) {
+      state.organizeRecognizingPath = null;
+      if (state.view === 'organize') renderOrganizeGroups();
+    }
   }
 }
 
 async function reloadOrganizePlan() {
-  if (!state.organizePlan) return;
+  const source = state.organizePlan;
+  if (!source) return;
+  const sourceId = source.plan_id;
+  const folder = source.folder || '';
+  const filenameFormat = source.filename_format || '{track} - {title}';
   try {
     const plan = await api('/api/organize/preview', {
       method: 'POST',
-      body: { folder: state.organizeFolder.trim(), filename_format: state.organizeFormat },
+      body: { folder, filename_format: filenameFormat },
     });
+    if (!state.organizePlan || state.organizePlan.plan_id !== sourceId) return;
     state.organizePlan = plan;
     state.editPath = null;
     state.editValue = '';
@@ -1709,12 +1795,18 @@ async function reloadOrganizePlan() {
 async function applyOrganizeRecognition(path, index) {
   const rec = state.organizeRecognition;
   if (!rec || rec.path !== path) return;
+  if (organizeMutationBlocked()) {
+    toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất.', 'warn');
+    return;
+  }
   const candidate = (rec.candidates || [])[Number(index)];
   const fields = candidateFields(candidate);
   if (!fields) {
     toast('Kết quả nhận diện không có tên bài/nghệ sĩ để điền.', 'warn');
     return;
   }
+  const planId = state.organizePlan && state.organizePlan.plan_id;
+  state.organizeApplying = true;
   try {
     const res = await api('/api/metadata', {
       method: 'POST',
@@ -1723,14 +1815,23 @@ async function applyOrganizeRecognition(path, index) {
     toast(`${res.message || 'Đã lưu metadata.'} Đang cập nhật kế hoạch sắp xếp…`, 'ok');
     state.organizeRecognition = null;
     await refreshLibrary(true);
-    await reloadOrganizePlan();
+    if (state.organizePlan && state.organizePlan.plan_id === planId) {
+      await reloadOrganizePlan();
+    }
   } catch (e) {
     toast(e.message, 'danger');
+  } finally {
+    state.organizeApplying = false;
+    if (state.view === 'organize') renderOrganizeView();
   }
 }
 
 async function organizeBatchMissing() {
-  if (!state.organizePlan || (state.organizeBatch && state.organizeBatch.running)) return;
+  if (!state.organizePlan || organizeBatchRunning()) return;
+  if (organizeMutationBlocked()) {
+    toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất.', 'warn');
+    return;
+  }
   const rec = state.recognition || {};
   if (rec.enabled === false) {
     toast('Nhận diện bài hát đang tắt trong Cài đặt.', 'warn');
@@ -1750,45 +1851,57 @@ async function organizeBatchMissing() {
     return;
   }
   if (!confirm(`Nhận diện Chromaprint cho ${targets.length} bài đang xem? Các bài có kết quả khớp mạnh (≥ 85%) sẽ được điền metadata tự động; bạn vẫn xem lại kế hoạch trước khi bấm Áp dụng.`)) return;
-  state.organizeBatch = {
-    running: true, cancel: false, total: targets.length, done: 0,
+  const run = {
+    running: true, cancel: false, cancelled: false, total: targets.length, done: 0,
     identified: 0, skipped: 0, failed: 0, current: '',
   };
-  renderOrganizeBatchStatus();
+  state.organizeBatch = run;
+  renderOrganizeView();
   for (const item of targets) {
-    if (!state.organizeBatch || state.organizeBatch.cancel) break;
-    state.organizeBatch.current = item.original_path;
+    if (state.organizeBatch !== run || run.cancel) break;
+    run.current = item.original_path;
+    renderOrganizeBatchStatus();
     try {
       const res = await api('/api/recognize', { method: 'POST', body: { filepath: item.original_path, online: true } });
-      const top = (res.candidates || [])[0];
-      const strong = top && Number(top.match_pct) >= 85 && (top.source === 'local' || top.source === 'acoustid');
-      const fields = strong ? candidateFields(top) : null;
-      if (fields && (fields.title || fields.artist)) {
+      const ranked = (res.candidates || []).map((candidate) => ({
+        candidate,
+        fields: candidateFields(candidate),
+        pct: Number(candidate.match_pct) || 0,
+      })).filter((entry) => entry.fields && entry.pct >= 85 &&
+        (entry.candidate.source === 'local' || entry.candidate.source === 'acoustid'));
+      ranked.sort((a, b) => b.pct - a.pct);
+      const strong = ranked[0];
+      if (strong && strong.fields && (strong.fields.title || strong.fields.artist)) {
         await api('/api/metadata', {
           method: 'POST',
-          body: { filepath: item.original_path, fields, defer_scan: true },
+          body: { filepath: item.original_path, fields: strong.fields, defer_scan: true },
         });
-        state.organizeBatch.identified += 1;
+        run.identified += 1;
       } else {
-        state.organizeBatch.skipped += 1;
+        run.skipped += 1;
       }
     } catch (e) {
-      state.organizeBatch.failed += 1;
+      run.failed += 1;
     }
-    state.organizeBatch.done += 1;
-    renderOrganizeBatchStatus();
+    run.done += 1;
+    if (state.organizeBatch === run) renderOrganizeBatchStatus();
   }
-  const batch = state.organizeBatch;
-  const cancelled = Boolean(batch.cancel);
-  state.organizeBatch = null;
+  const cancelled = Boolean(run.cancel);
+  run.running = false;
+  run.cancelled = cancelled;
+  run.current = '';
+  if (state.organizeBatch === run) {
+    renderOrganizeBatchStatus();
+    state.organizeBatch = null;
+  }
   state.organizeMessage = {
-    tone: cancelled ? 'warn' : (batch.identified ? 'success' : 'info'),
-    title: 'Nhận diện Chromaprint hoàn tất',
-    text: `Đã điền metadata ${batch.identified}/${batch.total} bài; ${batch.skipped} bài chưa đủ chắc chắn; ${batch.failed} lỗi.${cancelled ? ' Đã dừng theo yêu cầu.' : ''} Xem lại kế hoạch trước khi áp dụng sắp xếp.`,
+    tone: cancelled ? 'warn' : (run.identified ? 'success' : 'info'),
+    title: cancelled ? 'Đã dừng nhận diện Chromaprint' : 'Nhận diện Chromaprint hoàn tất',
+    text: `Đã điền metadata ${run.identified}/${run.total} bài; ${run.skipped} bài chưa đủ chắc chắn; ${run.failed} lỗi.${cancelled ? ' Đã dừng theo yêu cầu.' : ''} Xem lại kế hoạch trước khi áp dụng sắp xếp.`,
   };
   await refreshLibrary(true);
   await reloadOrganizePlan();
-  if (state.navidrome && state.navidrome.configured && batch.identified > 0) {
+  if (state.navidrome && state.navidrome.configured && run.identified > 0) {
     try {
       await api('/api/navidrome/scan', { method: 'POST', body: { full_scan: false } });
     } catch (e) {}
@@ -1841,6 +1954,7 @@ function conflictRoleLabel(file) {
 function organizeConflictPanelHtml(group) {
   const keep = group.keep_path || '';
   const removes = new Set(group.remove_paths || []);
+  const blocked = organizeMutationBlocked();
   const statusBadge = group.status === 'ready' ? '<span class="badge tone-ok">Có thể dọn theo chất lượng</span>'
     : group.status === 'tie' ? '<span class="badge tone-warn">Chất lượng tương đương</span>'
       : group.status === 'review' ? '<span class="badge tone-warn">Cần xem xét</span>'
@@ -1880,14 +1994,16 @@ function organizeConflictPanelHtml(group) {
     </div>
     ${group.status === 'ready' ? `<div class="row-between">
       <span class="wt-meta">Bản kém hơn được chuyển vào _Duplicates_Archive (hoàn tác ở Bài trùng → Hoàn tác lưu trữ).</span>
-      <button type="button" class="wt-button wt-small wt-danger-quiet" data-action="organize-conflict-resolve" data-dest="${esc(group.dest_path)}" ${state.organizeQualityBusy || state.organizeResolving ? 'disabled' : ''}>Xóa bản kém</button>
+      <button type="button" class="wt-button wt-small wt-danger-quiet" data-action="organize-conflict-resolve" data-dest="${esc(group.dest_path)}" ${blocked ? 'disabled' : ''}>Xóa bản kém</button>
     </div>` : ''}
   </div>`;
 }
 
 async function startOrganizeQualityCheck() {
-  if (!state.organizePlan || state.organizeQualityBusy) return;
+  if (!state.organizePlan || organizeMutationBlocked()) return;
   const planId = state.organizePlan.plan_id;
+  const token = {};
+  state.organizeQualityToken = token;
   state.organizeQualityBusy = true;
   state.organizeQualityJob = {
     id: null, status: 'QUEUED', total: 0, completed: 0, errors: 0,
@@ -1899,20 +2015,37 @@ async function startOrganizeQualityCheck() {
       method: 'POST',
       body: { plan_id: planId },
     });
+    if (state.organizeQualityToken !== token ||
+        !state.organizePlan || state.organizePlan.plan_id !== planId) {
+      if (res.job_id) {
+        api(`/api/scoring/jobs/${encodeURIComponent(res.job_id)}/cancel`, {
+          method: 'POST', body: {},
+        }).catch(() => {});
+      }
+      if (state.organizeQualityToken === token) {
+        state.organizeQualityBusy = false;
+        state.organizeQualityJob = null;
+        state.organizeQualityToken = null;
+        if (state.view === 'organize') renderOrganizeView();
+      }
+      return;
+    }
     state.organizeQualityJob = {
       id: res.job_id, status: 'QUEUED', total: res.total || 0,
       completed: 0, errors: 0, message: '',
     };
     renderOrganizeQualityStatus();
     pollJob(res.job_id, async (job) => {
-      if (!job) return;
+      if (!job || state.organizeQualityToken !== token) return;
       state.organizeQualityJob = {
         ...(state.organizeQualityJob || {}), ...job, id: res.job_id,
       };
       renderOrganizeQualityStatus();
     }, async (job) => {
+      if (state.organizeQualityToken !== token) return;
       state.organizeQualityBusy = false;
       state.organizeQualityJob = null;
+      state.organizeQualityToken = null;
       const currentPlanId = state.organizePlan && state.organizePlan.plan_id;
       await refreshLibrary(true);
       if (currentPlanId === planId) await refreshOrganizeConflicts();
@@ -1929,10 +2062,19 @@ async function startOrganizeQualityCheck() {
       if (state.view === 'organize') renderOrganizeView();
       else if (state.view === 'quality') renderQualityView();
       else if (state.view === 'library') render();
+    }, async () => {
+      if (state.organizeQualityToken !== token) return;
+      state.organizeQualityBusy = false;
+      state.organizeQualityJob = null;
+      state.organizeQualityToken = null;
+      if (state.view === 'organize') renderOrganizeView();
     });
   } catch (e) {
-    state.organizeQualityBusy = false;
-    state.organizeQualityJob = null;
+    if (state.organizeQualityToken === token) {
+      state.organizeQualityBusy = false;
+      state.organizeQualityJob = null;
+      state.organizeQualityToken = null;
+    }
     if (state.view === 'organize') renderOrganizeView();
     toast(e.message, 'danger');
   }
@@ -1940,7 +2082,7 @@ async function startOrganizeQualityCheck() {
 
 async function resolveOrganizeConflict(destPath, all) {
   const plan = state.organizePlan;
-  if (!plan || state.organizeResolving || state.organizeQualityBusy) return;
+  if (!plan || organizeMutationBlocked()) return;
   const groups = organizeConflictGroups();
   const targets = all
     ? groups.filter((group) => group.status === 'ready' && group.remove_paths && group.remove_paths.length)
@@ -1961,17 +2103,20 @@ async function resolveOrganizeConflict(destPath, all) {
       method: 'POST',
       body: { plan_id: plan.plan_id, dest_path: all ? null : destPath },
     });
-    state.organizePlan = res.plan || null;
-    state.organizeConflicts = res.conflicts || null;
-    const readyLeft = state.organizeConflicts && state.organizeConflicts.counts
-      ? state.organizeConflicts.counts.ready : 0;
-    if (state.organizeQualityOnly && !readyLeft) state.organizeQualityOnly = false;
-    state.organizeMessage = {
-      tone: res.success ? 'success' : (res.archived_count ? 'warn' : 'info'),
-      title: res.success ? 'Đã dọn bản kém theo chất lượng' : 'Dọn bản kém một phần',
-      text: res.message || '',
-      errors: res.errors || [],
-    };
+    if (state.organizePlan && state.organizePlan.plan_id === plan.plan_id) {
+      state.organizePlan = res.plan || null;
+      state.organizeConflicts = res.conflicts || null;
+      const readyLeft = state.organizeConflicts && state.organizeConflicts.counts
+        ? state.organizeConflicts.counts.ready : 0;
+      if (state.organizeQualityOnly && !readyLeft) state.organizeQualityOnly = false;
+      if (!state.organizePlan) state.organizeRecognition = null;
+      state.organizeMessage = {
+        tone: res.success ? 'success' : (res.archived_count ? 'warn' : 'info'),
+        title: res.success ? 'Đã dọn bản kém theo chất lượng' : 'Dọn bản kém một phần',
+        text: res.message || '',
+        errors: res.errors || [],
+      };
+    }
     toast(`${res.message || ''}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'warn', 8000);
     await refreshLibrary(true);
   } catch (e) {
@@ -2057,7 +2202,11 @@ function renderOrganizeGroups() {
         const unchanged = item.dest_path === item.original_path;
         const rec = state.recognition || {};
         const canRecognize = item.status === 'REVIEW';
-        const recDisabled = rec.enabled === false || rec.fpcalc_available === false;
+        const rowBlocked = Boolean(
+          state.organizeApplying || state.organizeQualityBusy || state.organizeResolving ||
+          organizeBatchRunning() || (state.organizeRecognizingPath && state.organizeRecognizingPath !== item.original_path)
+        );
+        const recDisabled = rec.enabled === false || rec.fpcalc_available === false || rowBlocked;
         const recognizing = state.organizeRecognizingPath === item.original_path;
         const recActive = Boolean(state.organizeRecognition && state.organizeRecognition.path === item.original_path);
         const recLabel = recognizing ? '<span class="wt-spinner" aria-hidden="true"></span>Đang nhận diện…'
@@ -2085,12 +2234,12 @@ function renderOrganizeGroups() {
           <div class="row-between">
             <span class="wt-meta">${esc(item.reason || '')}</span>
             <div class="row">
-              ${canRecognize ? `<button type="button" class="wt-button wt-small" data-action="organize-recognize" data-path="${esc(item.original_path)}" ${recognizing || recDisabled ? 'disabled' : ''} title="${recDisabled ? 'Nhận diện đang tắt hoặc thiếu fpcalc' : 'Nhận diện bằng vân tay Chromaprint'}">${recLabel}</button>` : ''}
+              ${canRecognize ? `<button type="button" class="wt-button wt-small" data-action="organize-recognize" data-path="${esc(item.original_path)}" ${recognizing || recDisabled ? 'disabled' : ''} title="${recDisabled ? 'Nhận diện đang tắt, thiếu fpcalc hoặc đang xử lý thao tác khác' : 'Nhận diện bằng vân tay Chromaprint'}">${recLabel}</button>` : ''}
               ${editing ? `<div class="inline-edit">
                 <input id="organize-edit-input" class="input" type="text" value="${esc(state.editValue)}" aria-label="Tên file mới cho ${esc(item.title)}">
-                <button type="button" class="wt-button wt-small wt-primary" data-action="organize-save-edit" data-path="${esc(item.original_path)}">Lưu tên</button>
+                <button type="button" class="wt-button wt-small wt-primary" data-action="organize-save-edit" data-path="${esc(item.original_path)}" ${rowBlocked ? 'disabled' : ''}>Lưu tên</button>
                 <button type="button" class="wt-button wt-small" data-action="organize-cancel-edit">Hủy</button>
-              </div>` : item.dest_path && item.status !== 'REVIEW' ? `<button type="button" class="wt-button wt-small" data-action="organize-edit" data-path="${esc(item.original_path)}" data-dest="${esc(item.dest_path)}">Sửa tên</button>` : ''}
+              </div>` : item.dest_path && item.status !== 'REVIEW' ? `<button type="button" class="wt-button wt-small" data-action="organize-edit" data-path="${esc(item.original_path)}" data-dest="${esc(item.dest_path)}" ${rowBlocked ? 'disabled' : ''}>Sửa tên</button>` : ''}
             </div>
           </div>
           ${conflictHtml}
@@ -3270,6 +3419,7 @@ async function runAction(action, el, event) {
       try {
         const res = await api('/api/duplicates/archive-byte-dupes', { method: 'POST', body: { files_to_archive: toArchive } });
         toast(`${res.message || 'Đã lưu trữ.'}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'warn');
+        if (res.archived_count) clearOrganizePlanForExternalChange();
         await refreshLibrary(true);
         await loadDuplicates(true);
       } catch (e) { toast(e.message, 'danger'); }
@@ -3280,6 +3430,7 @@ async function runAction(action, el, event) {
       try {
         const res = await api('/api/duplicates/rollback', { method: 'POST', body: {} });
         toast(`${res.message || 'Đã khôi phục.'}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'warn');
+        if (res.restored_count) clearOrganizePlanForExternalChange();
         await refreshLibrary(true);
         await loadDuplicates(true);
       } catch (e) { toast(e.message, 'danger'); }
@@ -3507,6 +3658,10 @@ async function runAction(action, el, event) {
       renderOrganizeGroups();
       return;
     case 'organize-edit': {
+      if (organizeMutationBlocked()) {
+        toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất.', 'warn');
+        return;
+      }
       state.editPath = el.dataset.path;
       const dest = el.dataset.dest || '';
       state.editValue = dest.split('/').pop() || '';
@@ -3523,16 +3678,22 @@ async function runAction(action, el, event) {
     case 'organize-save-edit': {
       const plan = state.organizePlan;
       if (!plan) return;
+      if (organizeMutationBlocked()) {
+        toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất.', 'warn');
+        return;
+      }
       const input = $('#organize-edit-input');
       const filename = (input ? input.value : state.editValue).trim();
       try {
         const updated = await api('/api/organize/edit', { method: 'POST', body: { plan_id: plan.plan_id, original_path: el.dataset.path, filename } });
-        state.organizePlan = updated;
-        state.editPath = null;
-        state.editValue = '';
-        await refreshOrganizeConflicts();
-        renderOrganizeView();
-        toast('Đã lưu tên đề xuất.', 'ok');
+        if (state.organizePlan && state.organizePlan.plan_id === plan.plan_id) {
+          state.organizePlan = updated;
+          state.editPath = null;
+          state.editValue = '';
+          await refreshOrganizeConflicts();
+          renderOrganizeView();
+          toast('Đã lưu tên đề xuất.', 'ok');
+        }
       } catch (e) { toast(e.message, 'danger'); }
       return;
     }
@@ -3546,7 +3707,11 @@ async function runAction(action, el, event) {
       renderOrganizeQualityStatus();
       try {
         await api(`/api/scoring/jobs/${encodeURIComponent(job.id)}/cancel`, { method: 'POST', body: {} });
-      } catch (e) { toast(e.message, 'danger'); }
+      } catch (e) {
+        job.cancelRequested = false;
+        renderOrganizeQualityStatus();
+        toast(e.message, 'danger');
+      }
       return;
     }
     case 'organize-conflict-resolve':
@@ -3577,15 +3742,17 @@ async function runAction(action, el, event) {
     case 'organize-apply': {
       const plan = state.organizePlan;
       if (!plan) return;
+      if (organizeMutationBlocked()) {
+        toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất.', 'warn');
+        return;
+      }
       const ready = (plan.counts && plan.counts.READY) || 0;
       if (!confirm(`Áp dụng ${ready} thay đổi? Tệp sẽ được đổi tên/di chuyển, không ghi đè và có thể hoàn tác.`)) return;
+      state.organizeApplying = true;
+      renderOrganizeView();
       try {
         const res = await api('/api/organize/apply', { method: 'POST', body: { plan_id: plan.plan_id } });
-        state.organizePlan = null;
-        state.organizeConflicts = null;
-        state.organizeQualityOnly = false;
-        state.organizeQualityJob = null;
-        state.organizeQualityBusy = false;
+        resetOrganizePlanState();
         state.organizeMessage = {
           tone: res.success ? 'success' : 'warn',
           title: res.success ? 'Đã áp dụng sắp xếp' : 'Áp dụng một phần',
@@ -3594,14 +3761,25 @@ async function runAction(action, el, event) {
         };
         toast(`${res.message || 'Đã áp dụng.'}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'warn', 8000);
         await refreshLibrary(true);
-        renderOrganizeView();
-      } catch (e) { toast(e.message, 'danger'); }
+      } catch (e) {
+        toast(e.message, 'danger');
+      } finally {
+        state.organizeApplying = false;
+        if (state.view === 'organize') renderOrganizeView();
+      }
       return;
     }
     case 'organize-rollback': {
+      if (organizeMutationBlocked()) {
+        toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất.', 'warn');
+        return;
+      }
       if (!confirm('Khôi phục các tệp về vị trí trước lần sắp xếp gần nhất?')) return;
+      state.organizeApplying = true;
+      renderOrganizeView();
       try {
         const res = await api('/api/organize/rollback', { method: 'POST', body: {} });
+        resetOrganizePlanState();
         state.organizeMessage = {
           tone: res.success ? 'success' : 'warn',
           title: res.success ? 'Đã khôi phục vị trí cũ' : 'Khôi phục một phần',
@@ -3610,8 +3788,12 @@ async function runAction(action, el, event) {
         };
         toast(`${res.message || 'Đã khôi phục.'}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'warn', 8000);
         await refreshLibrary(true);
-        renderOrganizeView();
-      } catch (e) { toast(e.message, 'danger'); }
+      } catch (e) {
+        toast(e.message, 'danger');
+      } finally {
+        state.organizeApplying = false;
+        if (state.view === 'organize') renderOrganizeView();
+      }
       return;
     }
     case 'navidrome-save':
@@ -3691,6 +3873,7 @@ async function runAction(action, el, event) {
       try {
         const res = await api('/api/tag/rollback-all', { method: 'POST', body: {} });
         toast(`${res.message || 'Đã khôi phục tag.'}${navidromeScanNote(res.navidrome_scan)}`, 'ok', 8000);
+        if (res.reverted_count) clearOrganizePlanForExternalChange();
         await refreshLibrary(true);
         render();
       } catch (e) { toast(e.message, 'danger'); }
@@ -3857,22 +4040,13 @@ function bindEvents() {
     if (event.target.id !== 'organize-form') return;
     event.preventDefault();
     if (state.organizeBusy) return;
-    if (state.organizeQualityBusy) {
-      toast('Đang quick check chất lượng; hãy đợi hoặc dừng trước khi tạo kế hoạch mới.', 'warn');
+    if (organizeMutationBlocked()) {
+      toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất trước khi tạo kế hoạch mới.', 'warn');
       return;
     }
     state.organizeBusy = true;
-    state.organizePlan = null;
+    resetOrganizePlanState();
     state.organizeMessage = null;
-    state.organizeRecognizingPath = null;
-    state.organizeRecognition = null;
-    state.organizeBatch = null;
-    state.organizeConflicts = null;
-    state.organizeQualityOnly = false;
-    state.organizeQualityJob = null;
-    state.organizeVisibleCount = LAZY_PAGE_SIZE.organize;
-    state.editPath = null;
-    state.editValue = '';
     renderOrganizeView();
     try {
       const folder = state.organizeFolder.trim();
