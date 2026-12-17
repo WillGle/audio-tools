@@ -1335,6 +1335,61 @@ p {
   border-bottom: 1px solid var(--line);
 }
 
+.conflict-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.conflict-filter {
+  gap: var(--space-2);
+}
+
+.conflict-check {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+
+.conflict-file-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.conflict-file-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+}
+
+.conflict-file-row.is-keep {
+  border-color: var(--status-success-border);
+  background: var(--status-success-bg);
+}
+
+.conflict-file-row.is-remove {
+  border-color: var(--status-danger-border);
+  background: var(--status-danger-bg);
+}
+
+.conflict-file-copy {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 var(--layout-field-min);
+  overflow-wrap: anywhere;
+}
+
 .organize-group {
   border-top: 1px solid var(--line);
 }

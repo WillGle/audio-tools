@@ -415,6 +415,15 @@ class OrganizeEditRequest(BaseModel):
     filename: str
 
 
+class OrganizePlanRequest(BaseModel):
+    plan_id: str
+
+
+class OrganizeConflictResolveRequest(BaseModel):
+    plan_id: str
+    dest_path: Optional[str] = None
+
+
 class OrganizeApplyRequest(BaseModel):
     plan_id: str
 
@@ -457,6 +466,63 @@ def edit_metadata_organization(req: OrganizeEditRequest):
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         return save_organize_plan(plan)
+
+
+def _conflict_result(relative_path):
+    try:
+        return scoring_service.saved_result(relative_path)
+    except (ValueError, OSError, FileNotFoundError):
+        return None
+
+
+@app.post('/api/organize/conflicts')
+def organize_conflicts(req: OrganizePlanRequest):
+    from core.organize_conflicts import evaluate_conflicts
+    with _organize_lock:
+        plan = load_organize_plan(req.plan_id)
+    return evaluate_conflicts(ROOT_DIR, plan, _conflict_result)
+
+
+@app.post('/api/organize/quality-check')
+def organize_quality_check(req: OrganizePlanRequest):
+    from core.organize_conflicts import conflict_file_paths
+    with _organize_lock:
+        plan = load_organize_plan(req.plan_id)
+    paths = conflict_file_paths(ROOT_DIR, plan)
+    if not paths:
+        raise HTTPException(status_code=400, detail='Không có tệp trùng đích cần kiểm tra chất lượng.')
+    try:
+        job_id = scoring_service.submit(filepaths=paths, mode='BALANCED', concurrency=2)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {'job_id': job_id, 'filepaths': paths, 'total': len(paths), 'mode': 'BALANCED'}
+
+
+@app.post('/api/organize/conflicts/resolve')
+def organize_conflicts_resolve(req: OrganizeConflictResolveRequest):
+    from core.duplicate_review import archive_files
+    from core.organize_conflicts import evaluate_conflicts, resolve_plan_conflicts
+    from core.organizer import DEFAULT_FILENAME_FORMAT, metadata_plan
+    with _organize_lock:
+        plan = load_organize_plan(req.plan_id)
+        try:
+            outcome = resolve_plan_conflicts(ROOT_DIR, plan, _conflict_result, archive_files, req.dest_path)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        archived_count = outcome.get('archived_count', 0)
+        saved_plan = plan
+        if archived_count:
+            try:
+                new_plan = metadata_plan(ROOT_DIR, plan.get('folder', ''),
+                                         plan.get('filename_format', DEFAULT_FILENAME_FORMAT))
+                saved_plan = save_organize_plan(new_plan)
+            except (ValueError, OSError) as exc:
+                outcome['errors'].append(f'Không tạo lại được kế hoạch: {exc}')
+                outcome['success'] = False
+        conflicts = evaluate_conflicts(ROOT_DIR, saved_plan, _conflict_result)
+        response = {**{key: value for key, value in outcome.items() if key != 'evaluation'},
+                    'plan': saved_plan, 'conflicts': conflicts}
+        return finish_library_change(response, archived_count)
 
 
 @app.post('/api/organize/apply')

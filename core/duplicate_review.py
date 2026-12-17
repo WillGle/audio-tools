@@ -7,7 +7,7 @@ import sqlite3
 import uuid
 
 from core.paths import cache_directory, vault_path
-from core.vault_tiering import _tiering_lock
+from core.vault_tiering import _prune_empty_parents, _tiering_lock
 
 
 def connect():
@@ -182,6 +182,46 @@ def archive_duplicates(root, selected=None):
                     errors.append(f'{name}: {exc}')
         return {'success': not errors, 'archived_count': len(moved), 'errors': errors,
                 'message': f'Đã lưu trữ {len(moved)} bản trùng byte; {len(errors)} lỗi.'}
+
+
+def archive_files(root, relative_paths):
+    """Archive verified existing files under _Duplicates_Archive with undo journal.
+
+    Used by quality-based conflict cleanup.  Paths are resolved strictly inside
+    the vault, symlinks are rejected, SHA-256 is recorded before moving, and a
+    failed move leaves the journal row so restore/diagnostics can inspect it.
+    """
+    root = Path(root).resolve()
+    archived, errors = [], []
+    with _tiering_lock, closing(connect()) as conn:
+        for name in sorted(set(relative_paths)):
+            move_id = uuid.uuid4().hex
+            try:
+                src = mutation_path(root, name)
+                if not src.is_file() or (root / name).is_symlink():
+                    raise ValueError('Không tìm thấy tệp gốc hoặc là symlink')
+                sha, current_stamp = digest(src)
+                destination = str(Path('_Duplicates_Archive') / move_id / name)
+                dst = mutation_path(root, destination)
+                conn.execute('INSERT INTO archive_moves VALUES (?,?,?,?,?)',
+                             (move_id, str(root), name, destination, sha))
+                conn.commit()
+                if stamp(src) != current_stamp:
+                    raise ValueError('Tệp thay đổi trong lúc kiểm tra; giữ nguyên tệp')
+                _move_without_overwrite(src, dst)
+                archived.append({'path': name, 'archive_path': destination, 'sha256': sha})
+            except (OSError, ValueError) as exc:
+                errors.append(f'{name}: {exc}')
+        conn.commit()
+    removed_folders = _prune_empty_parents(root, [item['path'] for item in archived])
+    return {
+        'success': not errors,
+        'archived_count': len(archived),
+        'archived': archived,
+        'errors': errors,
+        'removed_empty_folders': removed_folders,
+        'message': f'Đã lưu trữ {len(archived)} tệp; {len(errors)} lỗi.',
+    }
 
 
 def restore_archives(root):

@@ -51,6 +51,11 @@ const state = {
   organizeRecognizingPath: null,
   organizeRecognition: null,
   organizeBatch: null,
+  organizeConflicts: null,
+  organizeQualityOnly: false,
+  organizeQualityJob: null,
+  organizeQualityBusy: false,
+  organizeResolving: false,
 
   drawerOpen: false,
   trackPath: null,
@@ -1282,6 +1287,10 @@ const ORGANIZE_STATUS = {
 function renderOrganizeView() {
   const plan = state.organizePlan;
   const counts = plan ? plan.counts : null;
+  const conflictGroups = organizeConflictGroups();
+  const conflictCounts = (state.organizeConflicts && state.organizeConflicts.counts) || {};
+  const actionableConflicts = conflictGroups.filter((group) => group.status === 'ready');
+  const conflictFileTotal = conflictCounts.files || conflictGroups.reduce((sum, group) => sum + (group.files || []).length, 0);
   const missingReview = plan ? plan.items.filter((item) => item.status === 'REVIEW' && (!item.title || !item.artist)).length : 0;
   const rec = state.recognition || {};
   const recBusy = Boolean(state.organizeBatch && state.organizeBatch.running);
@@ -1371,7 +1380,15 @@ function renderOrganizeView() {
               <span class="sr-only">Tìm theo tên bài, album, nghệ sĩ, đường dẫn</span>
               <input id="organize-search" type="search" value="${esc(state.organizeSearch)}" placeholder="Lọc kế hoạch…">
             </label>
+            ${conflictGroups.length ? `<div class="conflict-tools">
+              <button type="button" class="wt-button wt-small" data-action="organize-quality-check" ${state.organizeQualityBusy ? 'disabled' : ''}>
+                ${state.organizeQualityBusy ? '<span class="wt-spinner" aria-hidden="true"></span>Đang quick check…' : `Quick check chất lượng (${conflictFileTotal} tệp)`}
+              </button>
+              ${actionableConflicts.length ? `<button type="button" class="wt-button wt-small wt-danger-quiet" data-action="organize-conflict-cleanup" ${state.organizeQualityBusy || state.organizeResolving ? 'disabled' : ''}>Dọn bản kém (${actionableConflicts.length} nhóm)</button>` : ''}
+              <label class="row conflict-filter"><input id="organize-quality-only" type="checkbox" ${state.organizeQualityOnly ? 'checked' : ''}> <span class="wt-meta">Chỉ hiện trùng đích có thể dọn theo chất lượng (${actionableConflicts.length})</span></label>
+            </div>` : ''}
           </div>
+          <div id="organize-quality-status"></div>
           <div id="organize-batch-status"></div>
           <div id="organize-groups-container"></div>
         </div>` : `<div class="empty-state">
@@ -1383,8 +1400,36 @@ function renderOrganizeView() {
     </div>`;
   if (plan) {
     renderOrganizeGroups();
+    renderOrganizeQualityStatus();
     renderOrganizeBatchStatus();
   }
+}
+
+function renderOrganizeQualityStatus() {
+  const container = $('#organize-quality-status');
+  if (!container) return;
+  const job = state.organizeQualityJob;
+  if (!job) {
+    container.innerHTML = '';
+    return;
+  }
+  const active = job.status === 'QUEUED' || isActiveJob(job.status);
+  const done = job.completed || 0;
+  const total = job.total || 0;
+  const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  const title = active ? `Đang quick check chất lượng ${done}/${total || '?'} tệp…`
+    : job.status === 'CANCELLED' ? 'Đã dừng quick check chất lượng'
+      : job.status === 'FAILED' ? 'Quick check chất lượng lỗi' : 'Quick check chất lượng đã xong';
+  container.innerHTML = `<div class="notice ${job.status === 'COMPLETED' ? 'success' : job.status === 'FAILED' ? 'danger' : 'info'}">
+    <div class="stack-sm">
+      <div class="batch-status-head">
+        <span class="batch-status-title">${esc(title)}</span>
+        ${active ? `<button type="button" class="wt-button wt-small batch-stop-btn" data-action="organize-quality-cancel" ${job.cancelRequested ? 'disabled' : ''}>${job.cancelRequested ? 'Đang dừng…' : 'Dừng'}</button>` : ''}
+      </div>
+      <div class="progress" role="progressbar" aria-label="Tiến độ quick check chất lượng" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
+      <span class="wt-meta batch-status-meta">${job.errors ? `${job.errors} lỗi · ` : ''}${esc(job.message || 'Chỉ phân tích các tệp trong nhóm trùng đích bằng BALANCED; kết quả hiện có được tái sử dụng.')}</span>
+    </div>
+  </div>`;
 }
 
 function renderOrganizeBatchStatus() {
@@ -1485,6 +1530,7 @@ async function reloadOrganizePlan() {
     state.organizePlan = plan;
     state.editPath = null;
     state.editValue = '';
+    await refreshOrganizeConflicts();
     if (state.view === 'organize') renderOrganizeView();
   } catch (e) {
     toast(`Không làm mới được kế hoạch: ${e.message}`, 'danger');
@@ -1580,12 +1626,206 @@ async function organizeBatchMissing() {
   }
 }
 
+async function refreshOrganizeConflicts() {
+  const plan = state.organizePlan;
+  if (!plan) {
+    state.organizeConflicts = null;
+    return;
+  }
+  try {
+    state.organizeConflicts = await api('/api/organize/conflicts', {
+      method: 'POST',
+      body: { plan_id: plan.plan_id },
+    });
+  } catch (e) {
+    state.organizeConflicts = null;
+  }
+}
+
+function organizeConflictGroups() {
+  return (state.organizeConflicts && state.organizeConflicts.groups) || [];
+}
+
+function organizeConflictMap() {
+  const map = new Map();
+  for (const group of organizeConflictGroups()) map.set(group.dest_path, group);
+  return map;
+}
+
+function conflictQualityTech(quality) {
+  if (!quality) return '';
+  const parts = [];
+  if (quality.codec) parts.push(String(quality.codec).toUpperCase());
+  if (quality.sample_rate) parts.push(`${Math.round(Number(quality.sample_rate) / 1000)} kHz`);
+  if (quality.bit_depth) parts.push(`${quality.bit_depth}-bit`);
+  return parts.length ? ` · ${parts.join(' / ')}` : '';
+}
+
+function conflictRoleLabel(file) {
+  const roles = file.roles || [];
+  const labels = [];
+  if (roles.includes('source')) labels.push('Tệp hiện tại');
+  if (roles.includes('destination')) labels.push('Tệp đang có ở đích');
+  return labels.join(' + ') || 'Tệp';
+}
+
+function organizeConflictPanelHtml(group) {
+  const keep = group.keep_path || '';
+  const removes = new Set(group.remove_paths || []);
+  const statusBadge = group.status === 'ready' ? '<span class="badge tone-ok">Có thể dọn theo chất lượng</span>'
+    : group.status === 'tie' ? '<span class="badge tone-warn">Chất lượng tương đương</span>'
+      : group.status === 'review' ? '<span class="badge tone-warn">Cần xem xét</span>'
+        : '<span class="badge tone-muted">Chưa quick check</span>';
+  return `<div class="conflict-check">
+    <div class="row-between">
+      <div><strong>Quick check chất lượng trùng đích</strong>
+        <p class="wt-meta">${esc(group.reason || '')}</p>
+      </div>
+      ${statusBadge}
+    </div>
+    <div class="conflict-file-list">
+      ${(group.files || []).map((file) => {
+        const quality = file.quality;
+        const isKeep = Boolean(keep && keep === file.path);
+        const isRemove = removes.has(file.path);
+        const metaParts = [conflictRoleLabel(file)];
+        if (file.title) metaParts.push(file.artist ? `${file.title} — ${file.artist}` : file.title);
+        if (quality) {
+          const score = quality.score == null ? 'N/A điểm' : `điểm ${quality.score}`;
+          metaParts.push(`${quality.label || quality.code || 'Đã kiểm tra'} · ${score}${quality.mode ? ` · ${quality.mode}` : ''}${conflictQualityTech(quality)}`);
+        } else {
+          metaParts.push('Chưa có kết quả chất lượng');
+        }
+        return `<div class="conflict-file-row${isKeep ? ' is-keep' : isRemove ? ' is-remove' : ''}">
+          <div class="conflict-file-copy">
+            <span class="mono">${esc(file.path)}</span>
+            <span class="wt-meta">${esc(metaParts.join(' · '))}</span>
+          </div>
+          <div class="badge-row">
+            ${isKeep ? '<span class="badge tone-ok">Nên giữ</span>' : ''}
+            ${isRemove ? '<span class="badge tone-danger">Nên xóa</span>' : ''}
+            ${quality ? qualityBadge(quality) : '<span class="badge tone-muted">Chưa kiểm tra</span>'}
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+    ${group.status === 'ready' ? `<div class="row-between">
+      <span class="wt-meta">Bản kém hơn được chuyển vào _Duplicates_Archive (hoàn tác ở Bài trùng → Hoàn tác lưu trữ).</span>
+      <button type="button" class="wt-button wt-small wt-danger-quiet" data-action="organize-conflict-resolve" data-dest="${esc(group.dest_path)}" ${state.organizeQualityBusy || state.organizeResolving ? 'disabled' : ''}>Xóa bản kém</button>
+    </div>` : ''}
+  </div>`;
+}
+
+async function startOrganizeQualityCheck() {
+  if (!state.organizePlan || state.organizeQualityBusy) return;
+  const planId = state.organizePlan.plan_id;
+  state.organizeQualityBusy = true;
+  state.organizeQualityJob = {
+    id: null, status: 'QUEUED', total: 0, completed: 0, errors: 0,
+    message: 'Đang chuẩn bị quick check chất lượng…',
+  };
+  renderOrganizeView();
+  try {
+    const res = await api('/api/organize/quality-check', {
+      method: 'POST',
+      body: { plan_id: planId },
+    });
+    state.organizeQualityJob = {
+      id: res.job_id, status: 'QUEUED', total: res.total || 0,
+      completed: 0, errors: 0, message: '',
+    };
+    renderOrganizeQualityStatus();
+    pollJob(res.job_id, async (job) => {
+      if (!job) return;
+      state.organizeQualityJob = {
+        ...(state.organizeQualityJob || {}), ...job, id: res.job_id,
+      };
+      renderOrganizeQualityStatus();
+    }, async (job) => {
+      state.organizeQualityBusy = false;
+      state.organizeQualityJob = null;
+      const currentPlanId = state.organizePlan && state.organizePlan.plan_id;
+      await refreshLibrary(true);
+      if (currentPlanId === planId) await refreshOrganizeConflicts();
+      if (job && job.status === 'COMPLETED') {
+        const errors = job.errors || 0;
+        toast(errors ? `Quick check xong nhưng có ${errors} tệp lỗi.` : 'Đã quick check chất lượng các tệp trùng đích.', errors ? 'warn' : 'ok');
+      } else if (job && job.status === 'FAILED') {
+        toast(job.message || 'Quick check chất lượng lỗi.', 'danger');
+      } else if (job && job.status === 'CANCELLED') {
+        toast('Đã dừng quick check chất lượng; kết quả đã xong vẫn được giữ.', 'warn');
+      } else {
+        toast('Không đọc được tiến độ quick check chất lượng.', 'danger');
+      }
+      if (state.view === 'organize') renderOrganizeView();
+      else if (state.view === 'quality') renderQualityView();
+      else if (state.view === 'library') render();
+    });
+  } catch (e) {
+    state.organizeQualityBusy = false;
+    state.organizeQualityJob = null;
+    if (state.view === 'organize') renderOrganizeView();
+    toast(e.message, 'danger');
+  }
+}
+
+async function resolveOrganizeConflict(destPath, all) {
+  const plan = state.organizePlan;
+  if (!plan || state.organizeResolving || state.organizeQualityBusy) return;
+  const groups = organizeConflictGroups();
+  const targets = all
+    ? groups.filter((group) => group.status === 'ready' && group.remove_paths && group.remove_paths.length)
+    : groups.filter((group) => group.dest_path === destPath && group.status === 'ready');
+  if (!targets.length) {
+    toast('Không có nhóm trùng đích đủ điều kiện xóa theo chất lượng.', 'info');
+    return;
+  }
+  const removePaths = [...new Set(targets.flatMap((group) => group.remove_paths || []))];
+  const description = all
+    ? `xóa ${removePaths.length} bản kém hơn trong ${targets.length} nhóm trùng đích`
+    : `xóa ${removePaths.length} bản kém hơn cho "${destPath}"`;
+  if (!confirm(`Xác nhận ${description}? Tệp sẽ được chuyển vào _Duplicates_Archive và có thể hoàn tác.`)) return;
+  state.organizeResolving = true;
+  renderOrganizeView();
+  try {
+    const res = await api('/api/organize/conflicts/resolve', {
+      method: 'POST',
+      body: { plan_id: plan.plan_id, dest_path: all ? null : destPath },
+    });
+    state.organizePlan = res.plan || null;
+    state.organizeConflicts = res.conflicts || null;
+    const readyLeft = state.organizeConflicts && state.organizeConflicts.counts
+      ? state.organizeConflicts.counts.ready : 0;
+    if (state.organizeQualityOnly && !readyLeft) state.organizeQualityOnly = false;
+    state.organizeMessage = {
+      tone: res.success ? 'success' : (res.archived_count ? 'warn' : 'info'),
+      title: res.success ? 'Đã dọn bản kém theo chất lượng' : 'Dọn bản kém một phần',
+      text: res.message || '',
+      errors: res.errors || [],
+    };
+    toast(`${res.message || ''}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'warn', 8000);
+    await refreshLibrary(true);
+  } catch (e) {
+    toast(e.message, 'danger');
+    await refreshOrganizeConflicts();
+  } finally {
+    state.organizeResolving = false;
+    if (state.view === 'organize') renderOrganizeView();
+  }
+}
+
 function filteredOrganizeItems() {
   const plan = state.organizePlan;
   if (!plan) return [];
   const query = state.organizeSearch.trim().toLowerCase();
+  const conflictMap = state.organizeQualityOnly ? organizeConflictMap() : null;
   return plan.items.filter((item) => {
     if (state.organizeFilter !== 'all' && item.status !== state.organizeFilter) return false;
+    if (conflictMap) {
+      if (item.status !== 'CONFLICT') return false;
+      const group = conflictMap.get(item.dest_path);
+      if (!group || group.status !== 'ready') return false;
+    }
     if (!query) return true;
     const haystack = `${item.title} ${item.artist} ${item.album_artist} ${item.album} ${item.original_path} ${item.dest_path || ''}`.toLowerCase();
     return haystack.includes(query);
@@ -1615,6 +1855,8 @@ function renderOrganizeGroups() {
   }
   const orderedGroups = Array.from(groups.values()).sort((a, b) =>
     (a.reviewOnly ? 1 : 0) - (b.reviewOnly ? 1 : 0) || a.label.localeCompare(b.label, 'vi'));
+  const conflictMap = organizeConflictMap();
+  const renderedConflictDests = new Set();
   container.innerHTML = orderedGroups.map((group) => `
     <div class="organize-group">
       <div class="organize-group-head">
@@ -1632,6 +1874,12 @@ function renderOrganizeGroups() {
         const recActive = Boolean(state.organizeRecognition && state.organizeRecognition.path === item.original_path);
         const recLabel = recognizing ? '<span class="wt-spinner" aria-hidden="true"></span>Đang nhận diện…'
           : recActive ? 'Nhận diện lại' : 'Nhận diện Chromaprint';
+        const conflictGroup = item.status === 'CONFLICT' && item.dest_path ? conflictMap.get(item.dest_path) : null;
+        let conflictHtml = '';
+        if (conflictGroup && !renderedConflictDests.has(conflictGroup.dest_path)) {
+          renderedConflictDests.add(conflictGroup.dest_path);
+          conflictHtml = organizeConflictPanelHtml(conflictGroup);
+        }
         return `<div class="organize-row">
           <div class="organize-row-head">
             <div class="path-compare">
@@ -1657,6 +1905,7 @@ function renderOrganizeGroups() {
               </div>` : item.dest_path && item.status !== 'REVIEW' ? `<button type="button" class="wt-button wt-small" data-action="organize-edit" data-path="${esc(item.original_path)}" data-dest="${esc(item.dest_path)}">Sửa tên</button>` : ''}
             </div>
           </div>
+          ${conflictHtml}
           ${organizeRecognitionPanel(item)}
         </div>`;
       }).join('')}
@@ -3053,11 +3302,31 @@ async function runAction(action, el, event) {
         state.organizePlan = updated;
         state.editPath = null;
         state.editValue = '';
+        await refreshOrganizeConflicts();
         renderOrganizeView();
         toast('Đã lưu tên đề xuất.', 'ok');
       } catch (e) { toast(e.message, 'danger'); }
       return;
     }
+    case 'organize-quality-check':
+      await startOrganizeQualityCheck();
+      return;
+    case 'organize-quality-cancel': {
+      const job = state.organizeQualityJob;
+      if (!job || !job.id) return;
+      job.cancelRequested = true;
+      renderOrganizeQualityStatus();
+      try {
+        await api(`/api/scoring/jobs/${encodeURIComponent(job.id)}/cancel`, { method: 'POST', body: {} });
+      } catch (e) { toast(e.message, 'danger'); }
+      return;
+    }
+    case 'organize-conflict-resolve':
+      await resolveOrganizeConflict(el.dataset.dest || '', false);
+      return;
+    case 'organize-conflict-cleanup':
+      await resolveOrganizeConflict(null, true);
+      return;
     case 'organize-recognize':
       await recognizeOrganizeItem(el.dataset.path);
       return;
@@ -3085,6 +3354,10 @@ async function runAction(action, el, event) {
       try {
         const res = await api('/api/organize/apply', { method: 'POST', body: { plan_id: plan.plan_id } });
         state.organizePlan = null;
+        state.organizeConflicts = null;
+        state.organizeQualityOnly = false;
+        state.organizeQualityJob = null;
+        state.organizeQualityBusy = false;
         state.organizeMessage = {
           tone: res.success ? 'success' : 'warn',
           title: res.success ? 'Đã áp dụng sắp xếp' : 'Áp dụng một phần',
@@ -3328,6 +3601,10 @@ function bindEvents() {
     const id = event.target.id;
     if (id === 'quality-mode') state.qualityMode = event.target.value;
     else if (id === 'quality-concurrency') state.qualityConcurrency = event.target.value;
+    else if (id === 'organize-quality-only') {
+      state.organizeQualityOnly = event.target.checked;
+      renderOrganizeGroups();
+    }
     else if (id === 'rec-enabled') updateRecognitionSetting('enabled', event.target.checked);
     else if (id === 'rec-auto-index') updateRecognitionSetting('auto_index', event.target.checked);
     else if (id === 'rec-auto-recognize') updateRecognitionSetting('auto_recognize', event.target.checked);
@@ -3348,12 +3625,19 @@ function bindEvents() {
     if (event.target.id !== 'organize-form') return;
     event.preventDefault();
     if (state.organizeBusy) return;
+    if (state.organizeQualityBusy) {
+      toast('Đang quick check chất lượng; hãy đợi hoặc dừng trước khi tạo kế hoạch mới.', 'warn');
+      return;
+    }
     state.organizeBusy = true;
     state.organizePlan = null;
     state.organizeMessage = null;
     state.organizeRecognizingPath = null;
     state.organizeRecognition = null;
     state.organizeBatch = null;
+    state.organizeConflicts = null;
+    state.organizeQualityOnly = false;
+    state.organizeQualityJob = null;
     state.editPath = null;
     state.editValue = '';
     renderOrganizeView();
@@ -3367,6 +3651,7 @@ function bindEvents() {
       state.organizeFilter = 'all';
       state.editPath = null;
       state.editValue = '';
+      await refreshOrganizeConflicts();
       toast(`Đã tạo kế hoạch cho ${plan.total} tệp.`, 'ok');
     } catch (e) {
       state.organizeMessage = { tone: 'danger', title: 'Không xem trước được', text: e.message };
