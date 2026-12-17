@@ -1140,10 +1140,16 @@ function renderOrganizeGroups() {
         const editing = state.editPath === item.original_path;
         const unchanged = item.dest_path === item.original_path;
         return `<div class="organize-row">
-          <div class="row-between">
+          <div class="organize-row-head">
             <div class="path-compare">
-              <span class="path-old">${esc(item.original_path)}</span>
-              <span class="path-new ${unchanged ? 'unchanged' : ''}">${item.dest_path ? `→ ${esc(item.dest_path)}` : '→ (chưa có đường dẫn đề xuất)'}</span>
+              <div class="path-item path-original">
+                <span class="path-label">Hiện tại</span>
+                <span class="path-value">${esc(item.original_path)}</span>
+              </div>
+              <div class="path-item path-proposed ${unchanged ? 'unchanged' : ''}">
+                <span class="path-label">Đề xuất</span>
+                <span class="path-value">${item.dest_path ? esc(item.dest_path) : '(chưa có đường dẫn đề xuất)'}</span>
+              </div>
             </div>
             <span class="badge tone-${status.tone}">${esc(status.label)}</span>
           </div>

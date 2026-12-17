@@ -53,6 +53,7 @@ The page placement is optimized for checking files and organizing albums:
 - A two-column layout on desktop: a sticky left side panel with the preview form and plan summary, and a wide right plan area.
 - The plan header holds the single primary **Áp dụng** action.
 - Plan rows are grouped by album artist and album.
+- Each plan row shows two labeled path boxes: **Hiện tại** (neutral, original path) and **Đề xuất** (accent-tinted proposed destination), plus the status badge, reason, and rename action. Unchanged proposals return to the neutral style.
 - On mobile the side panel and plan stack in one column.
 
 ### Thư viện and album focus
