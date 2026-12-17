@@ -223,32 +223,60 @@ def get_cover(filepath: str):
     raise HTTPException(status_code=404, detail='Không có ảnh bìa')
 
 
+def stream_needs_transcode(path):
+    ext = path.suffix.lower()
+    if ext in ('.dsf', '.dff'):
+        return True
+    if ext == '.m4a':
+        try:
+            import mutagen
+            audio = mutagen.File(path)
+            codec = (getattr(getattr(audio, 'info', None), 'codec', '') or '').lower()
+            return not codec.startswith('mp4a')
+        except Exception:
+            return True
+    return ext not in ('.mp3', '.flac', '.wav', '.ogg', '.opus')
+
+
+def transcoded_stream(path):
+    import subprocess
+    cmd = ['ffmpeg', '-nostdin', '-v', 'error', '-i', str(path),
+           '-vn', '-map', '0:a:0', '-f', 'wav', '-ar', '48000',
+           '-acodec', 'pcm_s16le', '-ac', '2', 'pipe:1']
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def iter_proc():
+        try:
+            while True:
+                chunk = proc.stdout.read(64 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+            if proc.poll() is None:
+                proc.kill()
+            try:
+                proc.wait(timeout=2)
+            except Exception:
+                pass
+
+    return StreamingResponse(iter_proc(), media_type='audio/wav',
+                             headers={'Cache-Control': 'no-store'})
+
+
 @app.get('/api/stream')
 def stream_audio(filepath: str):
     p = audio_path(filepath)
+    if stream_needs_transcode(p):
+        return transcoded_stream(p)
     ext = p.suffix.lower()
-    if ext in ('.dsf', '.dff'):
-        import subprocess
-        cmd = ['ffmpeg', '-v', 'error', '-i', str(p), '-f', 'wav', '-ar', '48000',
-               '-acodec', 'pcm_s24le', 'pipe:1']
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-
-        def iter_proc():
-            try:
-                while True:
-                    chunk = proc.stdout.read(64 * 1024)
-                    if not chunk:
-                        break
-                    yield chunk
-            finally:
-                proc.stdout.close()
-                proc.kill()
-
-        return StreamingResponse(iter_proc(), media_type='audio/wav')
     mime_map = {
         '.flac': 'audio/flac', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4',
-        '.aac': 'audio/aac', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
-        '.opus': 'audio/opus', '.aif': 'audio/aiff', '.aiff': 'audio/aiff',
+        '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/opus',
     }
     return FileResponse(str(p), media_type=mime_map.get(ext, 'application/octet-stream'),
                         headers={'Accept-Ranges': 'bytes'})

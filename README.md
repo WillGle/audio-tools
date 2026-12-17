@@ -150,7 +150,7 @@ See [docs/library-and-organizer.md](docs/library-and-organizer.md) for details a
 - Connection settings are stored on the server at `AUDIO_TOOLS_CACHE_DIR/navidrome.json` with mode `0600`. The API never returns the password.
 - After organizing, tagging, or archiving duplicates, the app calls Subsonic `/rest/startScan.view` once. A connection failure does not undo local changes.
 - Smart playlist `.nsp` files match the quality labels written by the app (for example `Hi-Res — phổ đạt` and `Nghi upscale / fake Hi-Res`). They filter by tag; they do not verify master provenance.
-- The track drawer can play a local preview through `/api/stream`. Normal listening still happens in Navidrome.
+- The track panel can play a local preview through `/api/stream`. Common formats stream directly; ALAC `.m4a`, DSD, AIFF, WMA, APE, and other browser-unsupported formats are transcoded on demand to 48 kHz 16-bit WAV through FFmpeg. Normal listening still happens in Navidrome.
 
 ## Tests and CLI
 

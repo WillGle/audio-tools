@@ -97,7 +97,7 @@ The vault itself stores `.metadata_organize_rollback.json` for organizer undo an
 
 ## Main API groups
 
-- Library: `GET /api/library`, `POST /api/library/refresh`, `GET /api/track?filepath=...`, `GET /api/cover?filepath=...`, `GET /api/spectrogram`, `GET /api/stream`.
+- Library: `GET /api/library`, `POST /api/library/refresh`, `GET /api/track?filepath=...`, `GET /api/cover?filepath=...`, `GET /api/spectrogram`, `GET /api/stream` (direct for MP3/FLAC/WAV/OGG/Opus and AAC M4A, FFmpeg-transcoded WAV for ALAC M4A, DSD, AIFF, WMA, APE, and other unsupported codecs).
 - Status: `GET /api/health`, `GET /api/status`.
 - Scoring: `/api/scoring/config`, `/api/scoring/analyze`, `/api/scoring/jobs` and job subroutes including `results`, `cancel`, `resume`, and `export`.
 - Organizer: `POST /api/organize/preview`, `/edit`, `/apply`, `/rollback`.
