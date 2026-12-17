@@ -73,7 +73,7 @@ The UI groups plan items by album artist and album so collaboration albums are v
 2. Rechecks source file stamps and destination conflicts for every `READY` item.
 3. Calls `execute_tiering(..., mode='move', rollback_name='.metadata_organize_rollback.json')`.
 4. The move helper writes a journal entry (`original`, `moved_to`) before each `shutil.move` and refuses to overwrite an existing destination.
-5. After moves, saved quality results are remapped from old to new relative paths with updated file stats and filename.
+5. After moves, saved quality results are remapped from old to new relative paths with updated file stats and filename, and local recognition fingerprint entries are moved to the new relative path.
 6. Clears the plan and invalidates the library snapshot.
 7. Requests one Navidrome scan if configured.
 
@@ -85,7 +85,7 @@ Limitations:
 
 - Sidecar files such as cover images, CUE sheets, logs, and playlists are not moved or deleted.
 - Empty folders are left in place.
-- Moving a file changes its path and ctime; the quality result is remapped in the database, but any external tool keyed by old path will not know the new path.
+- Moving a file changes its path and ctime; the quality result and recognition index entry are remapped in the database, but any external tool keyed by the old path will not know the new path.
 
 ## CLI
 

@@ -19,11 +19,11 @@ Matrix: Python 3.11 and 3.13 on `ubuntu-latest`.
 Steps:
 
 1. Checkout repository.
-2. Install system tools: `ffmpeg`, `flac`, `libchromaprint-tools`.
+2. Install system tools: `ffmpeg`, `flac`, `libchromaprint-tools` (`fpcalc` for recognition and fingerprint tests).
 3. Set up `uv` with cache keyed by `uv.lock`.
 4. `uv sync --frozen --extra dev`.
 5. `python -m compileall -q app.py core run_desktop.py organize_library.py check_hires.py`.
-6. `uv run pytest -q`.
+6. `uv run pytest -q` (scoring, organizer/library, metadata editor, song recognition with mocked `fpcalc`/AcoustID responses, desktop launcher, path safety).
 7. `uv run python check_hires.py` (help text smoke check).
 
 ### `frontend`
@@ -43,6 +43,7 @@ Steps:
 - every CSS custom property used in `style.css` exists in `tokens.css`
 - dark theme tokens exist
 - `style.css` contains no hard-coded `#hex`, `rgb()`, `rgba()`, `hsl()`, or `hsla()` colors
+- Vietnamese-capable fonts exist in `tokens.css` and organizer path boxes use the sans stack
 
 ### `docker`
 

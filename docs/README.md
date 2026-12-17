@@ -3,6 +3,7 @@
 All documentation for Audio Tools 2.x is in plain English. The product UI itself is in Vietnamese.
 
 - [Architecture](architecture.md): backend modules, frontend files, storage, and main APIs.
+- [Song recognition](song-recognition.md): Chromaprint local index, AcoustID lookup, metadata editor flow, API, storage, privacy, and troubleshooting.
 - [Library and organizer](library-and-organizer.md): album grouping, destination layout, preview, apply, and rollback.
 - [Scoring methodology](audio-scoring-methodology.md): measurements, score rules, verdict groups, and limits.
 - [Detectors and dependencies](audio-detectors.md): tools used, licenses, and optional detectors.

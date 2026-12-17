@@ -12,7 +12,7 @@ Audio scoring and local song identification run locally. No audio, hash, or fing
 | `fpcalc` (Chromaprint) | Optional external CLI; Debian/Ubuntu package `libchromaprint-tools`, bundled in Docker and Windows builds | Fingerprints and recording similarity comparison; local library recognition and optional AcoustID lookup | Not part of scoring |
 | `flaccheck` 0.1.2 | MIT; optional external CLI, not bundled | Extra experimental spectral/artifact evidence in DEEP mode | Never applied to score |
 
-The Docker image installs `ffmpeg`, `flac`, `libchromaprint-tools`, and `curl`. `rsgain` is optional and not installed in the default image; add it to `PATH` or the image if you need ReplayGain measurement.
+The Docker image installs `ffmpeg`, `flac`, `libchromaprint-tools`, and `curl`. `rsgain` is optional and not installed in the default image; add it to `PATH` or the image if you need ReplayGain measurement. `fpcalc` is included in Docker and Windows builds; see [Song recognition](song-recognition.md) for local fingerprint indexing and optional AcoustID lookup.
 
 ## App-level spectral screening
 

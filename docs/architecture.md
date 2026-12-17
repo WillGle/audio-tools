@@ -76,7 +76,7 @@ The frontend keeps a small in-memory state object. The top bar has two primary w
 - `library` (secondary utility): album grid or duplicate panel. Selecting an album switches to a focus view and hides the top bar.
 - `settings` (secondary utility): vault info, Navidrome form, smart playlists, tag rollback, theme toggle.
 
-The track panel is a non-modal side panel with three tabs: overview, quality, and spectrum; the main view remains interactive while it is open. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, and `/api/tag/*` on demand. The spectrum tab opens a larger popup lightbox without leaving the app. The optional `/api/audiophile/audit` endpoint remains available for API callers even though the panel no longer shows an on-demand diagnostics section.
+The track panel is a non-modal side panel with three tabs: overview, quality, and spectrum; the main view remains interactive while it is open. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, and `/api/tag/*` on demand, and the metadata editor loads `/api/metadata` and calls `/api/recognize` for fingerprint recognition (index status comes from `/api/recognize/status`). The spectrum tab opens a larger popup lightbox without leaving the app. The optional `/api/audiophile/audit` endpoint remains available for API callers even though the panel no longer shows an on-demand diagnostics section.
 
 Browser history stores the opened album ID in `history.state` and `#album=<id>` so the back button returns to the library view.
 
@@ -121,7 +121,7 @@ The vault itself stores `.metadata_organize_rollback.json` for organizer undo an
 - Organizer: `POST /api/organize/preview`, `/edit`, `/apply`, `/rollback`.
 - Duplicates: `GET /api/duplicates`, `POST /api/duplicates/archive-byte-dupes`, `/rollback`, `/decision`.
 - Tags and diagnostics: `POST /api/tag/apply`, `/batch`, `/revert`, `/rollback-all`; `POST /api/audiophile/audit`, `/audit-album`; `GET /api/fingerprint/info`; `POST /api/fingerprint/compare`.
-- Song recognition: `POST /api/recognize` (`filepath`, `online`), `GET /api/recognize/status`, `POST /api/recognize/index` (`force`), `GET/POST/DELETE /api/recognize/config` (AcoustID client key). Local matching uses the `fingerprints.sqlite` index built from currently tagged library files; online lookup sends only fingerprint and duration to AcoustID when configured and no strong local match exists. Recognition resolves file paths through `vault_path` containment.
+- Song recognition: `POST /api/recognize` (`filepath`, `online`), `GET /api/recognize/status`, `POST /api/recognize/index` (`force`), `POST/DELETE /api/recognize/config` (AcoustID client key; status includes config state). Local matching uses the `fingerprints.sqlite` index built from currently tagged library files; online lookup sends only fingerprint and duration to AcoustID when configured and no strong local match exists. Recognition resolves file paths through `vault_path` containment.
 - Navidrome: `GET/POST/DELETE /api/navidrome/config`, `POST /api/navidrome/test`, `/scan`, `/scan-status`, `GET /api/navidrome/smart-playlists`, `POST /api/navidrome/smart-playlists/install`.
 
 `POST /api/analyze` is kept as a small compatibility endpoint that runs a BALANCED analysis and returns the result and quality verdict.

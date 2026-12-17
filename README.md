@@ -18,6 +18,7 @@ Quality verdicts are based on file evidence. A spectral cutoff or padding patter
 
 - [Documentation index](docs/README.md)
 - [Architecture](docs/architecture.md)
+- [Song recognition](docs/song-recognition.md)
 - [Library and organizer](docs/library-and-organizer.md)
 - [Scoring methodology](docs/audio-scoring-methodology.md)
 - [Detectors and dependencies](docs/audio-detectors.md)
@@ -216,7 +217,7 @@ uv run python -m tests.calibrate_audio /tmp/audio-fixtures /tmp/audio-results
 python check_hires.py "/path/to/track.flac" BALANCED
 ```
 
-The test suite generates synthetic audio in a temporary directory. It covers upscaled 96/192 kHz files, 24-bit padding, MP3/AAC transcodes, FLAC corruption, organizer grouping for collaboration albums, job persistence/export, and path safety.
+The test suite generates synthetic audio in a temporary directory. It covers upscaled 96/192 kHz files, 24-bit padding, MP3/AAC transcodes, FLAC corruption, organizer grouping for collaboration albums, job persistence/export, metadata editing, local/AcoustID song recognition (mocked `fpcalc`/HTTP), desktop launcher behavior, and path safety.
 
 ## CI and Docker image
 
@@ -234,7 +235,7 @@ See [docs/ci.md](docs/ci.md) for details and permissions notes.
 
 - `GET /api/library`, `GET /api/track?filepath=...`, `POST /api/library/refresh`
 - `GET /api/metadata?filepath=...`, `POST /api/metadata` (read/save editable metadata tags)
-- `POST /api/recognize` (Chromaprint local/AcoustID song identification), `GET /api/recognize/status`, `POST /api/recognize/index`, `GET/POST/DELETE /api/recognize/config`
+- `POST /api/recognize` (Chromaprint local/AcoustID song identification), `GET /api/recognize/status`, `POST /api/recognize/index`, `POST/DELETE /api/recognize/config`
 - `GET /api/status`, `GET /api/health`
 - `/api/scoring/*`: `config`, `analyze`, `jobs` (create/status/cancel/resume/results/export JSON/JSONL/CSV)
 - `/api/organize/preview|edit|apply|rollback`

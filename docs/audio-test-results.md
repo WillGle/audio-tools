@@ -100,7 +100,7 @@ node --check static/app.js
 python scripts/check_ui.py
 ```
 
-`scripts/check_ui.py` parses the HTML, checks duplicate IDs, verifies every CSS variable used in `style.css` exists in `tokens.css`, checks dark-mode tokens exist, and rejects hard-coded hex/rgb/hsl colors in `style.css`.
+`scripts/check_ui.py` parses the HTML, checks duplicate IDs, verifies every CSS variable used in `style.css` exists in `tokens.css`, checks dark-mode tokens exist, verifies Vietnamese-friendly font stacks, and rejects hard-coded hex/rgb/hsl colors in `style.css`.
 
 ## Docker, packaging, and CI verification
 

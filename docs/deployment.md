@@ -193,7 +193,7 @@ The CI workflow builds the installer on `windows-latest`; see [ci.md](ci.md).
 
 ## Song recognition (missing metadata)
 
-**Nhận diện bài hát** in the metadata editor uses Chromaprint fingerprints (`fpcalc`).
+**Nhận diện bài hát** in the metadata editor uses Chromaprint fingerprints (`fpcalc`). Full details, API reference, privacy notes, and troubleshooting are in [song-recognition.md](song-recognition.md).
 
 - **Local catalog**: builds a background index of tagged tracks in the music library (`fingerprints.sqlite`, stored in the cache directory). When an untagged file matches an indexed recording, the candidate metadata can be loaded into the metadata editor and reviewed before saving. Start or refresh the index in **Cài đặt → Nhận diện bài hát**. Re-indexing is incremental; tagged files that are edited inside the app are updated immediately, and organizer moves remap index entries.
 - **Online AcoustID lookup (optional)**: register a free application key at `https://acoustid.org/new-application`, then paste it in **Cài đặt → Nhận diện bài hát → AcoustID client key** or set `ACOUSTID_CLIENT_KEY`. When configured, files without a strong local match send only their Chromaprint fingerprint and duration to AcoustID; audio files, filenames, and library paths are never uploaded. The environment variable takes precedence over a saved key.
