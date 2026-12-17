@@ -1,6 +1,8 @@
 # Python
 __pycache__/
 *.py[cod]
+packaging/windows/tools/
+packaging/windows/.cache/
 *$py.class
 *.so
 .Python
