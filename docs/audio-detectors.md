@@ -58,4 +58,5 @@ No third-party component library or Figma asset is imported. The UI3 token layer
 - Subprocesses have timeouts, bounded stdout/stderr queues, and memory limits on POSIX.
 - File, duration, sample rate, channel, job, and concurrency limits are configured in `core/audio_scoring/rules.v1.json`.
 - API paths resolve inside `HIRES_VAULT_DIR`; symlink escapes and non-audio inputs are rejected.
+- Quality and ReplayGain tag writes use MediaFile ID3/MP4/Vorbis storage for FLAC, MP3, M4A, DSF, and WAV; other containers report an unsupported-format error instead of guessing.
 - Analysis is read-only and never changes source files.

@@ -60,7 +60,7 @@ for field, tag in [('dynamic_range', 'DYNAMIC_RANGE'), ('dr', 'DR'),
 TAG_NAMES = {'COMMENT', 'DESCRIPTION', 'DYNAMIC_RANGE', 'DR', 'HIRES_VERIFIED',
              'HIRES_STATUS', 'REPLAYGAIN_TRACK_GAIN', 'REPLAYGAIN_TRACK_PEAK',
              'R128_TRACK_GAIN', 'ITUNNORM'}
-SUPPORTED_TAG_EXTENSIONS = {'.flac', '.mp3', '.m4a', '.dsf'}
+SUPPORTED_TAG_EXTENSIONS = {'.flac', '.mp3', '.m4a', '.dsf', '.wav'}
 
 def _managed_tag(key):
     if key.startswith('TXXX:'):
@@ -176,7 +176,7 @@ def apply_audiophile_tags(filepath: str, audit_data: Dict[str, Any]) -> Tuple[bo
         backup_original_tags(p)
         audio.comments = tag_comment
         audio.hires_verified = 'UNVERIFIED'  # Format grouping cannot verify source provenance.
-        if p.suffix.lower() in ('.mp3', '.dsf'):
+        if p.suffix.lower() in ('.mp3', '.dsf', '.wav'):
             audio.hires_status = tag_comment
         if dr_score is not None and dr_score > 0 and not audit_data.get('dynamic_range', {}).get('is_estimate'):
             audio.dynamic_range = f"DR{dr_score}"
