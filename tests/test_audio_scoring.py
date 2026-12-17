@@ -33,16 +33,36 @@ def test_controls_are_not_accused(audio_library, name):
     json.dumps(r, allow_nan=False)
 
 
-@pytest.mark.parametrize('name', ['upsampled_96000', 'upsampled_192000', 'mp3_128k',
-                                 'mp3_320k', 'aac_192k', 'mixed_source'])
-def test_manipulated_spectral_evidence_abstains_without_corroboration(audio_library, name):
+@pytest.mark.parametrize('name', ['upsampled_96000', 'upsampled_192000'])
+def test_upsampled_hires_is_detected_with_clear_verdict(audio_library, name):
+    r = result(audio_library, name, mode='DEEP')
+    sample = r['rules']['sample_rate']
+    assert sample['status'] == 'SUSPECT'
+    assert sample['measurements']['suspected_source_sample_rate'] == 44100
+    assert sample['penalty_applied'] > 0
+    assert any(e['code'] == 'UPSAMPLING_SUSPECTED' for e in sample['evidence'])
+    assert r['quality']['code'] == 'FAKE_HIRES_UPSAMPLED'
+    assert r['quality']['group'] == 'fake'
+    assert r['quality_verdict'] == 'FAKE_HIRES_UPSAMPLED'
+    assert r['spectral']['regions']
+
+
+@pytest.mark.parametrize('name', ['mp3_128k', 'mp3_320k', 'aac_192k', 'mixed_source'])
+def test_transcoded_lossless_stays_review_not_high_confidence_claim(audio_library, name):
     r = result(audio_library, name, mode='DEEP')
     assert r['rules']['lossy_transcode']['confidence'] != 'HIGH'
     assert r['rules']['lossy_transcode']['penalty_applied'] == 0
-    assert r['rules']['sample_rate']['measurements']['suspected_source_sample_rate'] is None
-    assert r['spectral']['regions']
-    if name.startswith('upsampled'):
-        assert r['rules']['sample_rate']['status'] == 'REVIEW'
+    assert r['quality']['group'] in ('review', 'hires', 'lossless')
+
+
+def test_quality_categories_for_controls_and_padding(audio_library):
+    assert result(audio_library, 'valid_hires')['quality']['code'] == 'HIRES_OK'
+    assert result(audio_library, 'valid_cd')['quality']['code'] == 'CD_LOSSLESS'
+    assert result(audio_library, 'dithered_24')['quality']['code'] == 'HIRES_OK'
+    padded = result(audio_library, 'padded_24')
+    assert padded['quality']['code'] == 'FAKE_HIRES_PADDING'
+    assert padded['quality']['group'] == 'fake'
+    assert result(audio_library, 'truncated')['quality']['code'] == 'INTEGRITY_FAIL'
 
 
 def test_corruption_is_critical_and_absent_checksum_is_not(audio_library):

@@ -339,14 +339,31 @@ def run_full_audiophile_audit(filepath: str, scoring: Optional[Dict] = None) -> 
             'badge': '⚪ Fingerprint N/A'
         }
 
-    # 9. Vault Tier Classification
-    tier = classify_vault_tier(
-        filepath=filepath,
-        integrity=integrity_data,
-        bit_purity=bit_data,
-        dsd_purity=dsd_data,
-        spectrum=spectrum_data
-    )
+    # 9. Classification follows the evidence-based quality verdict when present.
+    quality = scoring.get('quality') or {}
+    if quality:
+        group = quality.get('group')
+        tier_id = {'hires': '01_hires_dsd', 'lossless': '02_cd_lossless'}.get(group, '03_quarantine')
+        tier_name = {
+            '01_hires_dsd': 'DSD & Hi-Res',
+            '02_cd_lossless': 'Lossless CD',
+            '03_quarantine': 'Cần xem xét / không đạt',
+        }[tier_id]
+        tier = {
+            'tier_id': tier_id,
+            'tier_name': tier_name,
+            'sub_category': quality.get('code', ''),
+            'badge': quality.get('label', ''),
+            'badge_color': '#b42318' if group in ('fake', 'corrupt') else '#166534' if group in ('hires', 'lossless') else '#805b20',
+        }
+    else:
+        tier = classify_vault_tier(
+            filepath=filepath,
+            integrity=integrity_data,
+            bit_purity=bit_data,
+            dsd_purity=dsd_data,
+            spectrum=spectrum_data
+        )
 
     return {
         'filepath': str(filepath),

@@ -10,7 +10,7 @@ DEMUXERS = 'flac,wav,mov,mp3,aac,ogg,aiff,ape,wv,asf,dsf,iff'
 
 
 def is_lossless(codec):
-    return codec in {'flac', 'alac', 'ape', 'wavpack', 'wmalossless', 'truehd', 'mlp'} or codec.startswith('pcm_')
+    return codec in {'flac', 'alac', 'ape', 'wavpack', 'wmalossless', 'truehd', 'mlp', 'pcm'} or codec.startswith('pcm_')
 
 
 def tool_versions(cancel=None):

@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimum_coverage": 0.6,
   "weights": {
     "integrity": 20,
@@ -14,6 +14,7 @@
     "claim_mismatch": 1.0,
     "header_mismatch": 0.5,
     "exact_padding": 0.8,
+    "upsampling_detected": 0.9,
     "clipping_plateau": 0.5,
     "invalid_samples": 1.0
   },

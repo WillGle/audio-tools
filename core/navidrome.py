@@ -9,29 +9,30 @@ import urllib.error
 
 SMART_PLAYLISTS_TEMPLATES = {
     "True_HiRes.nsp": {
-        "name": "PCM tần số cao",
-        "description": "Lọc theo tag định dạng PCM tần số cao; không xác minh nguồn master.",
+        "name": "Hi-Res — phổ đạt",
+        "description": "Lọc tag chất lượng 'Hi-Res — phổ đạt'; không xác minh nguồn master.",
         "content": {
             "all": [
-                {"comment": {"contains": "[PCM sample rate cao]"}}
+                {"comment": {"contains": "Hi-Res — phổ đạt"}}
             ],
             "sort": "artist",
             "order": "asc"
         }
     },
-    "Studio_Master_24bit.nsp": {
-        "name": "Nhãn 24-bit cũ",
-        "description": "Lọc tag [Studio Master] đã có từ phiên bản cũ; không xác nhận nguồn master.",
+    "Fake_HiRes.nsp": {
+        "name": "Nghi upscale / fake Hi-Res",
+        "description": "Lọc tag 'Nghi upscale / fake Hi-Res' hoặc 'Fake Hi-Res — padding bit'.",
         "content": {
-            "all": [
-                {"comment": {"contains": "[Studio Master]"}}
+            "any": [
+                {"comment": {"contains": "Nghi upscale / fake Hi-Res"}},
+                {"comment": {"contains": "Fake Hi-Res — padding bit"}}
             ],
             "sort": "artist",
             "order": "asc"
         }
     },
     "CD_Lossless_16_44.nsp": {
-        "name": "💿 CD Lossless Chuẩn (16-bit / 44.1kHz)",
+        "name": "CD Lossless chuẩn (16-bit / 44.1 kHz)",
         "description": "Lọc nhạc Lossless chuẩn Redbook CD 16-bit 44.1kHz",
         "content": {
             "all": [
@@ -43,7 +44,7 @@ SMART_PLAYLISTS_TEMPLATES = {
         }
     },
     "DSD_Direct.nsp": {
-        "name": "⚡ DSD Direct (DSF / DFF)",
+        "name": "DSD Direct (DSF / DFF)",
         "description": "Lọc toàn bộ file định dạng 1-bit DSD (Direct Stream Digital)",
         "content": {
             "all": [
@@ -55,11 +56,13 @@ SMART_PLAYLISTS_TEMPLATES = {
     },
     "Review_Needed.nsp": {
         "name": "Cần kiểm tra",
-        "description": "Lọc tag cảnh báo toàn vẹn hoặc tag cần xem lại từ phiên bản cũ.",
+        "description": "Lọc tag nghi fake/upscale, lỗi toàn vẹn hoặc phổ cần xem xét.",
         "content": {
             "any": [
-                {"comment": {"contains": "[Lỗi toàn vẹn]"}},
-                {"comment": {"contains": "[Fake Hi-Res]"}}
+                {"comment": {"contains": "Lỗi toàn vẹn"}},
+                {"comment": {"contains": "Nghi upscale / fake Hi-Res"}},
+                {"comment": {"contains": "Fake Hi-Res — padding bit"}},
+                {"comment": {"contains": "phổ cần xem xét"}}
             ],
             "sort": "artist",
             "order": "asc"

@@ -1,82 +1,75 @@
 #!/usr/bin/env python3
-"""
-Công cụ CLI kiểm tra chất lượng nhạc Hi-Res / Lossless.
-Sử dụng engine bằng chứng từ core.audio_scoring; phổ không xác lập nguồn master.
+"""CLI kiểm tra chất lượng âm thanh (kể cả nghi fake Hi-Res / upscale).
 
 Cách dùng:
     python3 check_hires.py "tên_bài_hát.flac"
     python3 check_hires.py ./thu_muc_nhac/
 """
-
 import sys
 from pathlib import Path
 
-# Đảm bảo import được module core từ thư mục gốc
 ROOT_DIR = Path(__file__).resolve().parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from core.analyzer import analyze_audio_file
+from core.audio_scoring import analyze
 
-AUDIO_EXTENSIONS = {'.flac', '.wav', '.dsf', '.dff', '.m4a', '.mp3', '.ape', '.ogg', '.opus', '.wma'}
+AUDIO_EXTENSIONS = {'.flac', '.wav', '.dsf', '.dff', '.m4a', '.mp3', '.ape',
+                    '.ogg', '.opus', '.wma', '.aac', '.aif', '.aiff', '.wv'}
+
 
 def print_help():
     print("""
-========================================================================
-     KIỂM TRA TÍNH NHẤT QUÁN KỸ THUẬT ÂM THANH
-========================================================================
+Kiểm tra chất lượng âm thanh — phát hiện nghi fake Hi-Res / upscale
 Cách sử dụng:
-  uv run python3 check_hires.py <file_hoặc_thư_mục>
-  hoặc:
-  python3 check_hires.py <file_hoặc_thư_mục>
-
-Ví dụ:
-  python3 check_hires.py "04 Video Games.flac"
-  python3 check_hires.py "./NewJeans/"
-========================================================================
+  python3 check_hires.py <file_hoặc_thư_mục> [FAST|BALANCED|DEEP]
 """)
 
-def check_single_file(filepath: Path):
+
+def check_single_file(filepath: Path, mode='BALANCED'):
     if not filepath.is_file():
         return
-
-    print(f"\n📂 File: {filepath.name}")
+    print(f"\nFile: {filepath.name}")
     try:
-        res = analyze_audio_file(str(filepath))
-        sr = res.get('sample_rate', 44100)
-        bits = res.get('bit_depth', 16)
-        codec = res.get('codec', filepath.suffix.lstrip('.')).upper()
-        cutoff = res.get('cutoff_hz')
-        drop = res.get('cutoff_drop_db', 0.0)
+        res = analyze(str(filepath), mode=mode)
+        specs = res['claims']['container_assertions']
+        codec = (specs.get('codec') or filepath.suffix.lstrip('.')).upper()
+        sr = specs.get('sample_rate')
+        bits = specs.get('bit_depth')
+        quality = res['quality']
+        score = f"{res['score']}/100" if res['score'] is not None else 'N/A'
+        cov = res['coverage'] if res['coverage'] is not None else 0
+        print(f"  Thông số: {codec} | {bits or '—'}-bit / {(sr / 1000):g} kHz" if sr else f"  Thông số: {codec}")
+        print(f"  Kết luận: {quality['label']} ({quality['code']}, tin cậy {quality['confidence']})")
+        print(f"  Điểm / Coverage: {score} / {cov:.1%}")
+        print(f"  Chi tiết: {quality['summary']}")
+        for item in quality.get('evidence') or []:
+            print(f"    - {item}")
+    except Exception as exc:
+        print(f"  Lỗi phân tích: {exc}")
 
-        print(f"   Thông số: {codec} | {bits}-bit / {sr/1000:.1f} kHz")
-        if cutoff and cutoff < (sr // 2):
-            print(f"   Biên phổ (sàng lọc): {cutoff:,} Hz (Sụt {drop} dB)")
-        authenticity = res['authenticity']
-        score = f"{authenticity['score']}/100" if authenticity['score'] is not None else 'N/A'
-        print(f"   Authenticity & Integrity: {score} | Coverage: {authenticity['coverage']:.1%}")
-        print(f"   Kết quả: {res.get('badge', res.get('verdict'))}")
-        print(f"   Chi tiết: {res.get('explanation')}")
-    except Exception as e:
-        print(f"   ❌ Lỗi phân tích: {e}")
 
 def main():
     if len(sys.argv) < 2:
         print_help()
         sys.exit(0)
-
     target = Path(sys.argv[1])
+    mode = sys.argv[2].upper() if len(sys.argv) > 2 else 'BALANCED'
+    if mode not in ('FAST', 'BALANCED', 'DEEP'):
+        print('Chế độ phải là FAST, BALANCED hoặc DEEP')
+        sys.exit(2)
     if not target.exists():
         print(f"Lỗi: Không tìm thấy '{target}'")
         sys.exit(1)
-
     if target.is_file():
-        check_single_file(target)
+        check_single_file(target, mode)
     elif target.is_dir():
-        files = [f for f in target.rglob('*') if f.is_file() and f.suffix.lower() in AUDIO_EXTENSIONS]
-        print(f"Tìm thấy {len(files)} file âm thanh trong '{target.name}'. Bắt đầu kiểm tra...")
-        for f in sorted(files):
-            check_single_file(f)
+        files = sorted(f for f in target.rglob('*')
+                       if f.is_file() and f.suffix.lower() in AUDIO_EXTENSIONS)
+        print(f"Tìm thấy {len(files)} tệp trong '{target.name}'.")
+        for path in files:
+            check_single_file(path, mode)
+
 
 if __name__ == '__main__':
     main()

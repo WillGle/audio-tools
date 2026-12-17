@@ -11,10 +11,11 @@ import time
 from .models import Expectations, rule
 from .process import AnalysisCancelled, ToolError, checkpoint
 from . import tools
+from .classify import classify, infer_source_rate, median
 from .measurements import measure
 
 LOGGER = logging.getLogger(__name__)
-ENGINE_VERSION = '1.0.0'
+ENGINE_VERSION = '2.0.0'
 NO_PROVENANCE = 'Không thể xác minh nguồn master chỉ từ file này. Điểm là chỉ số bằng chứng, không phải xác suất file thật.'
 
 
@@ -144,6 +145,8 @@ def analyze(path, *, mode='BALANCED', expectations=None, reference=None, config=
     if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
         raise ToolError('Tệp thay đổi trong lúc phân tích; kết quả bị loại bỏ')
     out.update(aggregate(rules, config, mode == 'FAST'))
+    out['quality'] = classify(out)
+    out['quality_verdict'] = out['quality']['code']
     out['runtime_seconds'] = round(time.monotonic()-started, 4)
     LOGGER.info('audio analysis id=%s mode=%s verdict=%s', sha[:12], mode, out['verdict'])
     return out
@@ -265,11 +268,33 @@ def evaluate_spectral(m, specs, optional, config):
         sample = rule('Không yêu cầu sample rate cao hơn định dạng đã khai báo.', status='NOT_APPLICABLE', measurements=data)
     else:
         data['resampling_evidence'] = [{k: r[k] for k in ['channel', 'start', 'end', 'boundary_hz', 'drop_db']} for r in boundaries]
-        sample = rule('Phổ có giới hạn trong tệp sample rate cao. Cần kiểm tra thêm trước khi kết luận upsampling.' if boundaries else 'Không đủ bằng chứng xác lập sample rate nguồn.',
-                      status='REVIEW' if boundaries else 'INCONCLUSIVE', measurements=data,
-                      detector='Experimental native-rate PSD screening', evidence=events,
-                      limitations=['Không có năng lượng siêu âm không phải bằng chứng upsampling.',
-                                   'Biên phổ có thể do mastering hoặc nhạc cụ; không suy diễn rate nguồn.'])
+        cutoff = median([r['boundary_hz'] for r in boundaries if r.get('boundary_hz')]) if boundaries else None
+        suspected = infer_source_rate(cutoff)
+        if boundaries:
+            data['suspected_source_sample_rate'] = suspected
+            peak_drop = max(r.get('drop_db', 0) for r in boundaries)
+            strong = peak_drop >= 40
+            penalty_rate = config['penalties'].get('upsampling_detected', 0.9)
+            penalty = config['weights']['sample_rate'] * penalty_rate if strong else 0
+            upsample_evidence = [evidence(
+                'UPSAMPLING_SUSPECTED', 'spectral',
+                f'Biên phổ ~{cutoff:,.0f} Hz, sụt {peak_drop:.1f} dB trong container {specs["sample_rate"]/1000:g} kHz'
+                + (f'; phù hợp nguồn {suspected/1000:g} kHz' if suspected else ''))]
+            sample = rule(
+                'Phát hiện biên phổ rõ rệt thấp hơn nhiều so với Nyquist của container tần số cao; nghi upscale/fake Hi-Res.',
+                status='SUSPECT' if strong else 'REVIEW', confidence='HIGH' if strong else 'LOW',
+                penalty_applied=penalty,
+                score_contribution=config['weights']['sample_rate'] - penalty if strong else None,
+                measurements=data, detector='Native-rate multi-section PSD screening',
+                evidence=upsample_evidence,
+                limitations=['Biên phổ có thể do mastering band-limit; kết luận là nghi vấn dựa trên bằng chứng phổ.',
+                             'Nguồn ước lượng làm tròn theo biên phổ đo được.'])
+        else:
+            sample = rule('Không đủ bằng chứng xác lập sample rate nguồn.',
+                          status='INCONCLUSIVE', measurements=data,
+                          detector='Experimental native-rate PSD screening', evidence=events,
+                          limitations=['Không có năng lượng siêu âm không phải bằng chứng upsampling.',
+                                       'Biên phổ có thể do mastering hoặc nhạc cụ; không suy diễn rate nguồn.'])
     return lossy, sample
 
 
