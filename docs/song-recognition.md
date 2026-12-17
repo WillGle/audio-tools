@@ -179,6 +179,7 @@ Returns the recognition status shape above:
     "indexed": 214,
     "skipped": 16,
     "failed": 0,
+    "cancelled": false,
     "error": null,
     "started_at": "...",
     "finished_at": "..."
@@ -209,7 +210,7 @@ Body accepts any subset of:
 ```
 
 - `client_key` validates and saves the key (4–120 characters: letters, digits, `_`, `-`); omitted fields keep their current values.
-- Toggles update immediately and return the updated status shape. Turning `enabled` or `auto_index` off stops a running background index; turning them on while `fpcalc` is available starts an incremental index.
+- Toggles update immediately and return the updated status shape. Turning `enabled` or `auto_index` off stops a running background index; turning them on while `fpcalc` is available starts an incremental index (if a stopped run is still winding down, the restart is queued). A stopped run reports `cancelled: true`, keeps its partial `processed` count, and does not overwrite `last_indexed_at`.
 - Invalid values return HTTP 400.
 
 ### `DELETE /api/recognize/config`

@@ -1,6 +1,8 @@
 import json
+import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -313,6 +315,98 @@ def test_recognition_defaults_and_toggle_api(tmp_path, monkeypatch):
         assert cleared['online_configured'] is False
         assert cleared['enabled'] is True
         assert cleared['auto_recognize'] is False
+
+
+def test_index_cancel_reports_stopped_progress(tmp_path, monkeypatch):
+    _install_fake_tools(monkeypatch)
+    monkeypatch.delenv('ACOUSTID_CLIENT_KEY', raising=False)
+    vault = tmp_path / 'vault'
+    vault.mkdir()
+    base = vault / 'base.flac'
+    _tone(base)
+    for index in range(3):
+        path = vault / f'track_{index}.flac'
+        shutil.copyfile(base, path)
+        write_metadata(path, {'title': f'Track {index}', 'artist': 'Artist'})
+    base.unlink()
+    gate = threading.Event()
+    entered = threading.Event()
+    calls = []
+
+    def blocking_fingerprint(path):
+        calls.append(path)
+        if len(calls) == 1:
+            entered.set()
+            gate.wait(2)
+        return _fake_fingerprint(path)
+
+    monkeypatch.setattr(recognizer, 'get_audio_fingerprint', blocking_fingerprint)
+    service = recognizer.RecognitionService(vault, tmp_path / 'cache')
+    service.start_index()
+    assert entered.wait(2)
+    service.stop_index()
+    gate.set()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status = service.status()
+        if not status['index']['running']:
+            break
+        time.sleep(0.02)
+    assert status['index']['cancelled'] is True
+    assert status['index']['processed'] < status['index']['total']
+    assert status['indexed_count'] == 1
+    assert status['last_indexed_at'] is None
+
+    service.start_index()
+    status = _wait_index(service)
+    assert status['index']['cancelled'] is False
+    assert status['index']['processed'] == 3
+    assert status['indexed_count'] == 3
+    assert status['last_indexed_at'] is not None
+
+
+def test_index_restarts_when_started_while_stopping(tmp_path, monkeypatch):
+    _install_fake_tools(monkeypatch)
+    monkeypatch.delenv('ACOUSTID_CLIENT_KEY', raising=False)
+    vault = tmp_path / 'vault'
+    vault.mkdir()
+    base = vault / 'base.flac'
+    _tone(base)
+    for index in range(3):
+        path = vault / f'track_{index}.flac'
+        shutil.copyfile(base, path)
+        write_metadata(path, {'title': f'Track {index}', 'artist': 'Artist'})
+    base.unlink()
+    gate = threading.Event()
+    entered = threading.Event()
+    calls = []
+
+    def blocking_fingerprint(path):
+        calls.append(path)
+        if len(calls) == 1:
+            entered.set()
+            gate.wait(2)
+        return _fake_fingerprint(path)
+
+    monkeypatch.setattr(recognizer, 'get_audio_fingerprint', blocking_fingerprint)
+    service = recognizer.RecognitionService(vault, tmp_path / 'cache')
+    service.start_index()
+    assert entered.wait(2)
+    service.stop_index()
+    service.start_index()
+    gate.set()
+    deadline = time.monotonic() + 8
+    status = service.status()
+    while time.monotonic() < deadline:
+        status = service.status()
+        if (not status['index']['running'] and status['index']['processed'] == 3
+                and status['indexed_count'] == 3 and status['last_indexed_at']):
+            break
+        time.sleep(0.02)
+    assert status['index']['cancelled'] is False
+    assert status['index']['processed'] == 3
+    assert status['indexed_count'] == 3
+    assert status['last_indexed_at'] is not None
 
 
 def test_auto_index_runs_by_default_and_respects_toggle(tmp_path, monkeypatch):

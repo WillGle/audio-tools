@@ -196,6 +196,7 @@ class RecognitionService:
         self._state_lock = threading.Lock()
         self._cancel = threading.Event()
         self._thread = None
+        self._pending_restart = None
         self._progress = self._empty_progress()
         with closing(self.connect()) as conn:
             conn.executescript('''
@@ -224,7 +225,7 @@ class RecognitionService:
         return {
             'running': False, 'force': False, 'total': 0, 'processed': 0,
             'indexed': 0, 'skipped': 0, 'failed': 0, 'error': None,
-            'started_at': None, 'finished_at': None,
+            'cancelled': False, 'started_at': None, 'finished_at': None,
         }
 
     def status(self):
@@ -272,23 +273,41 @@ class RecognitionService:
         return self.start_index(force=False)
 
     def stop_index(self):
-        self._cancel.set()
+        with self._lock:
+            self._pending_restart = None
+            self._cancel.set()
         return self.status()
+
+    def _start_thread_locked(self, force=False):
+        self._cancel.clear()
+        with self._state_lock:
+            self._progress = self._empty_progress()
+            self._progress['force'] = bool(force)
+            self._progress['running'] = True
+            self._progress['started_at'] = datetime.now(timezone.utc).isoformat()
+        self._thread = threading.Thread(
+            target=self._run_index, args=(bool(force),),
+            name='audio-fingerprint-index', daemon=True)
+        self._thread.start()
+
+    def _finish_index_thread(self):
+        with self._lock:
+            if self._thread is threading.current_thread():
+                self._thread = None
+            pending = self._pending_restart
+            self._pending_restart = None
+            if pending is not None:
+                self._start_thread_locked(pending)
 
     def start_index(self, force=False):
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
+                if self._cancel.is_set():
+                    # A stop was requested while the previous run is winding
+                    # down; queue the restart instead of dropping it.
+                    self._pending_restart = bool(force) or bool(self._pending_restart)
                 return self.status()
-            self._cancel.clear()
-            with self._state_lock:
-                self._progress = self._empty_progress()
-                self._progress['force'] = bool(force)
-                self._progress['running'] = True
-                self._progress['started_at'] = datetime.now(timezone.utc).isoformat()
-            self._thread = threading.Thread(
-                target=self._run_index, args=(bool(force),),
-                name='audio-fingerprint-index', daemon=True)
-            self._thread.start()
+            self._start_thread_locked(force)
         return self.status()
 
     def _set_progress(self, **values):
@@ -297,17 +316,20 @@ class RecognitionService:
 
     def _run_index(self, force):
         started = datetime.now(timezone.utc).isoformat()
-        self._set_progress(running=True, started_at=started, finished_at=None, error=None)
+        self._set_progress(running=True, cancelled=False, started_at=started,
+                           finished_at=None, error=None)
+        processed = indexed = skipped = failed = 0
+        cancelled = False
         try:
             if not get_fpcalc_path():
                 self._set_progress(
-                    running=False, error='Không tìm thấy fpcalc (Chromaprint); không thể lập chỉ mục nhận diện.',
+                    running=False, cancelled=False,
+                    error='Không tìm thấy fpcalc (Chromaprint); không thể lập chỉ mục nhận diện.',
                     finished_at=datetime.now(timezone.utc).isoformat())
                 return
             files = list(self._audio_files())
             total = len(files)
             self._set_progress(total=total)
-            indexed = skipped = failed = 0
             with closing(self.connect()) as conn:
                 conn.execute("INSERT OR REPLACE INTO index_meta(key,value) VALUES('last_total',?)", (str(total),))
                 existing = {
@@ -315,9 +337,11 @@ class RecognitionService:
                     for row in conn.execute('SELECT filepath, size_bytes, mtime_ns, ctime_ns FROM fingerprints')
                 }
                 pending = 0
-                for processed, (full, rel) in enumerate(files, 1):
+                for full, rel in files:
                     if self._cancel.is_set():
+                        cancelled = True
                         break
+                    processed += 1
                     try:
                         stat = full.stat()
                         previous = existing.get(rel)
@@ -363,17 +387,20 @@ class RecognitionService:
                                            skipped=skipped, failed=failed)
                 conn.commit()
                 finished = datetime.now(timezone.utc).isoformat()
-                conn.execute(
-                    "INSERT OR REPLACE INTO index_meta(key,value) VALUES('last_indexed_at',?)",
-                    (finished,))
-                conn.commit()
+                if not cancelled:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO index_meta(key,value) VALUES('last_indexed_at',?)",
+                        (finished,))
+                    conn.commit()
             self._set_progress(
-                running=False, processed=total, indexed=indexed, skipped=skipped,
-                failed=failed, finished_at=finished)
+                running=False, cancelled=cancelled, processed=processed,
+                indexed=indexed, skipped=skipped, failed=failed, finished_at=finished)
         except Exception as exc:
             self._set_progress(
-                running=False, error=str(exc),
+                running=False, cancelled=False, error=str(exc),
                 finished_at=datetime.now(timezone.utc).isoformat())
+        finally:
+            self._finish_index_thread()
 
     def search_local(self, rel_query, query_raw, duration, limit=5):
         if not query_raw:
