@@ -68,6 +68,23 @@
     </div>
 
     <aside id="track-drawer" class="track-drawer" aria-labelledby="drawer-title" hidden></aside>
+    <div id="spectrogram-modal" class="modal-backdrop" hidden>
+        <div class="spectrogram-dialog" role="dialog" aria-modal="true" aria-labelledby="spectrogram-modal-title">
+            <div class="spectrogram-dialog-head">
+                <div>
+                    <h2 id="spectrogram-modal-title" class="modal-title">Phổ tần</h2>
+                    <p id="spectrogram-modal-sub" class="wt-meta"></p>
+                </div>
+                <div class="row">
+                    <button type="button" id="spectrogram-zoom-btn" class="wt-button wt-small" data-action="toggle-spectrogram-zoom">Phóng to</button>
+                    <button type="button" class="wt-button wt-small wt-icon wt-quiet" data-action="close-spectrogram" aria-label="Đóng phổ tần">×</button>
+                </div>
+            </div>
+            <div class="spectrogram-dialog-body">
+                <img id="spectrogram-modal-img" class="spectrogram-modal-img" alt="" draggable="false" data-action="toggle-spectrogram-zoom">
+            </div>
+        </div>
+    </div>
     <div id="toast-stack" class="toast-stack" role="status" aria-live="polite"></div>
 
     <script src="app.js"></script>

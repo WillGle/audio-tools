@@ -54,9 +54,10 @@ const state = {
   drawerError: null,
   drawerTab: 'overview',
   trackBusy: false,
-  auditLoading: false,
-  auditData: null,
-  auditError: null,
+  spectrogramPath: null,
+  spectrogramTitle: '',
+  spectrogramZoom: false,
+  spectrogramReturnFocus: null,
   lastFocusEl: null,
 };
 
@@ -1372,8 +1373,6 @@ function openTrack(path) {
   state.drawerLoading = true;
   state.drawerError = null;
   state.drawerTab = 'overview';
-  state.auditData = null;
-  state.auditError = null;
   const shell = $('#app-shell');
   if (shell) shell.classList.add('drawer-open');
   $('#track-drawer').hidden = false;
@@ -1409,14 +1408,59 @@ function closeDrawer() {
   state.trackDetail = null;
   state.drawerError = null;
   state.drawerLoading = false;
-  state.auditData = null;
-  state.auditError = null;
   const shell = $('#app-shell');
   if (shell) shell.classList.remove('drawer-open');
   if (restoreFocus && state.lastFocusEl && document.contains(state.lastFocusEl)) {
     try { state.lastFocusEl.focus(); } catch (e) {}
   }
   state.lastFocusEl = null;
+}
+
+function openSpectrogram(path, title) {
+  const modal = $('#spectrogram-modal');
+  const img = $('#spectrogram-modal-img');
+  if (!modal || !img) return;
+  state.spectrogramReturnFocus = document.activeElement;
+  state.spectrogramPath = path;
+  state.spectrogramTitle = title || '';
+  state.spectrogramZoom = false;
+  img.src = `/api/spectrogram?filepath=${encodeURIComponent(path)}`;
+  img.alt = `Phổ tần của ${title || path}`;
+  img.classList.remove('zoomed');
+  const sub = $('#spectrogram-modal-sub');
+  if (sub) sub.textContent = title || path;
+  const zoom = $('#spectrogram-zoom-btn');
+  if (zoom) zoom.textContent = 'Phóng to';
+  modal.hidden = false;
+  document.body.classList.add('modal-open');
+  const close = $('#spectrogram-modal [data-action="close-spectrogram"]');
+  if (close) close.focus();
+}
+
+function closeSpectrogram() {
+  const modal = $('#spectrogram-modal');
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  document.body.classList.remove('modal-open');
+  const img = $('#spectrogram-modal-img');
+  if (img) img.removeAttribute('src');
+  state.spectrogramPath = null;
+  state.spectrogramTitle = '';
+  state.spectrogramZoom = false;
+  const back = state.spectrogramReturnFocus;
+  state.spectrogramReturnFocus = null;
+  if (back && document.contains(back)) {
+    try { back.focus(); } catch (e) {}
+  }
+}
+
+function toggleSpectrogramZoom() {
+  const img = $('#spectrogram-modal-img');
+  if (!img) return;
+  state.spectrogramZoom = !state.spectrogramZoom;
+  img.classList.toggle('zoomed', state.spectrogramZoom);
+  const zoom = $('#spectrogram-zoom-btn');
+  if (zoom) zoom.textContent = state.spectrogramZoom ? 'Thu về vừa khung' : 'Phóng to';
 }
 
 function renderDrawer() {
@@ -1440,7 +1484,7 @@ function renderDrawer() {
   const tabs = [
     ['overview', 'Tổng quan'],
     ['quality', 'Chất lượng'],
-    ['advanced', 'Nâng cao'],
+    ['spectrum', 'Phổ tần'],
   ];
   drawer.innerHTML = `
     ${drawerHeadHtml(track.title, `${track.artist} · ${track.album_artist} — ${track.album}`)}
@@ -1477,13 +1521,31 @@ function renderDrawerBody() {
   const track = state.trackDetail.track;
   const result = state.drawerResult ?? state.trackDetail.result;
   const quality = result && result.quality;
+  if (state.drawerTab === 'spectrum') {
+    const src = `/api/spectrogram?filepath=${encodeURIComponent(track.path)}`;
+    container.innerHTML = `
+      <div class="drawer-section">
+        <div class="row-between">
+          <div>
+            <h3>Phổ tần</h3>
+            <p class="wt-meta">Bấm ảnh hoặc “Mở popup” để xem lớn.</p>
+          </div>
+          <button type="button" class="wt-button wt-small" data-action="open-spectrogram" data-path="${esc(track.path)}" data-title="${esc(track.title)}">Mở popup</button>
+        </div>
+        <button type="button" class="spectrogram-trigger" data-action="open-spectrogram" data-path="${esc(track.path)}" data-title="${esc(track.title)}" aria-label="Mở popup phổ tần của ${esc(track.title)}">
+          <img class="spectrogram" alt="Phổ tần của ${esc(track.title)}" src="${src}">
+          <span class="spectrogram-hint">Phóng to</span>
+        </button>
+        <p class="field-help">Ảnh phổ do FFmpeg tạo từ tệp; đọc cùng các chỉ số ở tab Chất lượng.</p>
+      </div>`;
+    return;
+  }
   if (state.drawerTab === 'overview') {
     container.innerHTML = `
       <div class="drawer-section">
         ${quality ? `<div class="stack-sm">
           <div class="row">${qualityBadge(quality)}<span class="wt-meta">Độ tin cậy: ${esc(quality.confidence || '—')}</span></div>
           <p class="wt-description">${esc(quality.summary || '')}</p>
-          ${quality.evidence && quality.evidence.length ? `<ul class="evidence-list">${quality.evidence.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
         </div>` : '<p class="wt-description">Chưa có kết quả kiểm tra. Bấm “Phân tích chất lượng” để đo tệp này.</p>'}
       </div>
       <div class="drawer-section">
@@ -1503,94 +1565,69 @@ function renderDrawerBody() {
       </div>`;
     return;
   }
-  if (state.drawerTab === 'quality') {
-    if (!result) {
-      container.innerHTML = `<div class="empty-state">
-        <h3>Chưa có kết quả</h3>
-        <p>Chạy phân tích BALANCED để đo phổ, bit depth và toàn vẹn của tệp này.</p>
-        <button type="button" class="wt-button wt-primary" data-action="analyze-track" data-path="${esc(track.path)}">Phân tích ngay</button>
-      </div>`;
-      return;
-    }
-    const claims = (result.claims && result.claims.container_assertions) || {};
-    const rules = result.rules || {};
-    const ruleRows = Object.entries(rules).map(([key, rule]) => `
-      <div class="rule-row">
-        <div class="rule-row-head">
-          <strong>${esc(RULE_LABELS[key] || key)}</strong>
-          ${statusBadge(rule.status)}
-        </div>
-        <p>${esc(rule.explanation || '')}</p>
-      </div>`).join('');
-    container.innerHTML = `
-      <div class="drawer-section">
-        <div class="stack-sm">
-          <div class="row">${qualityBadge(quality)}${result.mode ? `<span class="badge tone-muted">${esc(result.mode)}</span>` : ''}</div>
-          <p class="wt-description">${esc((quality && quality.summary) || '')}</p>
-          ${quality && quality.evidence && quality.evidence.length ? `<ul class="evidence-list">${quality.evidence.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
-        </div>
-        <dl class="detail-grid">
-          <div><dt>Điểm bằng chứng</dt><dd>${result.score == null ? 'N/A' : `${esc(result.score)}/100`}</dd></div>
-          <div><dt>Coverage</dt><dd>${typeof result.coverage === 'number' ? `${(result.coverage * 100).toFixed(1)}%` : '—'}</dd></div>
-          <div><dt>Độ tin cậy kết luận</dt><dd>${esc((quality && quality.confidence) || '—')}</dd></div>
-          <div><dt>Độ tin cậy điểm</dt><dd>${esc(result.assessment_confidence || '—')}</dd></div>
-          <div><dt>Codec / Container</dt><dd>${esc((claims.codec || '—').toUpperCase())} / ${esc(claims.container || '—')}</dd></div>
-          <div><dt>Sample rate khai báo</dt><dd>${claims.sample_rate ? `${esc(claims.sample_rate)} Hz` : '—'}</dd></div>
-          <div><dt>Bit depth khai báo</dt><dd>${claims.bit_depth ? `${esc(claims.bit_depth)} bit` : '—'}</dd></div>
-          <div><dt>Băng thông đo được</dt><dd>${result.spectral && result.spectral.observed_bandwidth_hz ? `${Math.round(result.spectral.observed_bandwidth_hz)} Hz` : '—'}</dd></div>
-          <div><dt>Nguồn nghi ngờ</dt><dd>${quality && quality.suspected_source_sample_rate ? `${esc(quality.suspected_source_sample_rate)} Hz` : '—'}</dd></div>
-        </dl>
-        ${result.warnings && result.warnings.length ? `<div class="notice warn"><span>${esc(result.warnings.join(' · '))}</span></div>` : ''}
-      </div>
-      <div class="drawer-section">
-        <h3>Bằng chứng theo hạng mục</h3>
-        <div class="rule-list">${ruleRows}</div>
-      </div>
-      <div class="drawer-section">
-        <h3>Phổ tần</h3>
-        <img class="spectrogram" alt="Ảnh phổ tần của ${esc(track.title)}" loading="lazy" src="/api/spectrogram?filepath=${encodeURIComponent(track.path)}">
-      </div>`;
+  if (!result) {
+    container.innerHTML = `<div class="empty-state">
+      <h3>Chưa có kết quả</h3>
+      <p>Chạy phân tích BALANCED để đo phổ, bit depth và toàn vẹn của tệp này.</p>
+      <button type="button" class="wt-button wt-primary" data-action="analyze-track" data-path="${esc(track.path)}">Phân tích ngay</button>
+    </div>`;
     return;
   }
-  // advanced tab
-  const mastering = (result && result.mastering) || {};
-  const depth = result && result.rules && result.rules.bit_depth ? result.rules.bit_depth.measurements || {} : {};
-  const audit = state.auditData;
+  const claims = (result.claims && result.claims.container_assertions) || {};
+  const rules = result.rules || {};
+  const mastering = result.mastering || {};
+  const depth = (rules.bit_depth && rules.bit_depth.measurements) || {};
+  const ruleRows = Object.entries(rules).map(([key, rule]) => `
+    <div class="rule-row">
+      <div class="rule-row-head">
+        <strong>${esc(RULE_LABELS[key] || key)}</strong>
+        ${statusBadge(rule.status)}
+      </div>
+      <p>${esc(rule.explanation || '')}</p>
+    </div>`).join('');
   container.innerHTML = `
     <div class="drawer-section">
-      <h3>Đo âm thanh &amp; bit depth</h3>
-      <dl class="detail-grid">
-        <div><dt>Integrated LUFS</dt><dd>${mastering.integrated_lufs ?? '—'}</dd></div>
-        <div><dt>True peak (dBTP)</dt><dd>${mastering.true_peak_dbtp ?? '—'}</dd></div>
-        <div><dt>LRA (LU)</dt><dd>${mastering.lra_lu ?? '—'}</dd></div>
-        <div><dt>DR ước lượng</dt><dd>${mastering.dr_estimate ?? '—'}</dd></div>
-        <div><dt>Sample peak (dBFS)</dt><dd>${mastering.sample_peak_dbfs ?? '—'}</dd></div>
-        <div><dt>Crest factor (dB)</dt><dd>${mastering.crest_factor_db ?? '—'}</dd></div>
-        <div><dt>Bit thấp luôn bằng 0</dt><dd>${Array.isArray(depth.zero_low_bits) ? esc(depth.zero_low_bits.join(', ')) : '—'}</dd></div>
-        <div><dt>Độ sâu sử dụng</dt><dd>${Array.isArray(depth.observed_bit_usage) ? esc(depth.observed_bit_usage.join(', ')) : '—'}</dd></div>
-      </dl>
-      ${mastering.method || mastering.dr_method ? `<p class="wt-meta">${esc(mastering.method || mastering.dr_method || '')}</p>` : ''}
+      <h3>Kết luận</h3>
+      <div class="stack-sm">
+        <div class="row">${qualityBadge(quality)}${result.mode ? `<span class="badge tone-muted">${esc(result.mode)}</span>` : ''}</div>
+        <p class="wt-description">${esc((quality && quality.summary) || '')}</p>
+        ${quality && quality.evidence && quality.evidence.length ? `<ul class="evidence-list">${quality.evidence.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+      </div>
     </div>
     <div class="drawer-section">
-      <h3>Chẩn đoán nâng cao</h3>
-      <p class="wt-description">Đo ReplayGain/LUFS, gapless, fingerprint Chromaprint và ghi chú chất lượng cho tệp này.</p>
-      <div class="row">
-        <button type="button" class="wt-button" data-action="advanced-audit" data-path="${esc(track.path)}" ${state.auditLoading ? 'disabled' : ''}>
-          ${state.auditLoading ? '<span class="wt-spinner" aria-hidden="true"></span>Đang chẩn đoán…' : 'Chạy chẩn đoán nâng cao'}
-        </button>
-      </div>
-      ${state.auditError ? `<div class="notice danger"><span>${esc(state.auditError)}</span></div>` : ''}
-      ${audit ? `
-        <dl class="detail-grid">
-          <div><dt>ReplayGain</dt><dd>${esc((audit.loudness && audit.loudness.replaygain_track_gain) || '—')}</dd></div>
-          <div><dt>Loudness</dt><dd>${esc((audit.loudness && audit.loudness.integrated_lufs) ?? '—')} LUFS</dd></div>
-          <div><dt>Gapless</dt><dd>${esc((audit.gapless && audit.gapless.gapless_rating) || '—')}</dd></div>
-          <div><dt>Fingerprint</dt><dd>${esc((audit.fingerprint && audit.fingerprint.badge) || '—')}</dd></div>
-          <div><dt>DSD</dt><dd>${esc((audit.dsd && audit.dsd.badge) || '—')}</dd></div>
-          <div><dt>Phân loại</dt><dd>${esc((audit.authenticity && audit.authenticity.quality && audit.authenticity.quality.label) || (audit.vault_tier && audit.vault_tier.badge) || '—')}</dd></div>
-        </dl>
-        ${audit.loudness && audit.loudness.error ? `<div class="notice warn"><span>${esc(audit.loudness.error)}</span></div>` : ''}
-      ` : ''}
+      <h3>Chỉ số &amp; thông số</h3>
+      <dl class="detail-grid">
+        <div><dt>Điểm bằng chứng</dt><dd>${result.score == null ? 'N/A' : `${esc(result.score)}/100`}</dd></div>
+        <div><dt>Coverage</dt><dd>${typeof result.coverage === 'number' ? `${(result.coverage * 100).toFixed(1)}%` : '—'}</dd></div>
+        <div><dt>Độ tin cậy kết luận</dt><dd>${esc((quality && quality.confidence) || '—')}</dd></div>
+        <div><dt>Độ tin cậy điểm</dt><dd>${esc(result.assessment_confidence || '—')}</dd></div>
+        <div><dt>Codec / Container</dt><dd>${esc((claims.codec || '—').toUpperCase())} / ${esc(claims.container || '—')}</dd></div>
+        <div><dt>Sample rate khai báo</dt><dd>${claims.sample_rate ? `${esc(claims.sample_rate)} Hz` : '—'}</dd></div>
+        <div><dt>Bit depth khai báo</dt><dd>${claims.bit_depth ? `${esc(claims.bit_depth)} bit` : '—'}</dd></div>
+        <div><dt>Băng thông đo được</dt><dd>${result.spectral && result.spectral.observed_bandwidth_hz ? `${Math.round(result.spectral.observed_bandwidth_hz)} Hz` : '—'}</dd></div>
+        <div><dt>Nguồn nghi ngờ</dt><dd>${quality && quality.suspected_source_sample_rate ? `${esc(quality.suspected_source_sample_rate)} Hz` : '—'}</dd></div>
+      </dl>
+      ${result.warnings && result.warnings.length ? `<div class="notice warn"><span>${esc(result.warnings.join(' · '))}</span></div>` : ''}
+      <details class="drawer-details">
+        <summary>Thông số kỹ thuật (LUFS, true peak, bit depth)</summary>
+        <div class="drawer-details-body">
+          <dl class="detail-grid">
+            <div><dt>Integrated LUFS</dt><dd>${mastering.integrated_lufs ?? '—'}</dd></div>
+            <div><dt>True peak (dBTP)</dt><dd>${mastering.true_peak_dbtp ?? '—'}</dd></div>
+            <div><dt>LRA (LU)</dt><dd>${mastering.lra_lu ?? '—'}</dd></div>
+            <div><dt>DR ước lượng</dt><dd>${mastering.dr_estimate ?? '—'}</dd></div>
+            <div><dt>Sample peak (dBFS)</dt><dd>${mastering.sample_peak_dbfs ?? '—'}</dd></div>
+            <div><dt>Crest factor (dB)</dt><dd>${mastering.crest_factor_db ?? '—'}</dd></div>
+            <div><dt>Bit thấp luôn bằng 0</dt><dd>${Array.isArray(depth.zero_low_bits) ? esc(depth.zero_low_bits.join(', ')) : '—'}</dd></div>
+            <div><dt>Độ sâu sử dụng</dt><dd>${Array.isArray(depth.observed_bit_usage) ? esc(depth.observed_bit_usage.join(', ')) : '—'}</dd></div>
+          </dl>
+          ${mastering.method || mastering.dr_method ? `<p class="wt-meta">${esc(mastering.method || mastering.dr_method || '')}</p>` : ''}
+        </div>
+      </details>
+    </div>
+    <div class="drawer-section">
+      <h3>Bằng chứng theo hạng mục</h3>
+      <div class="rule-list">${ruleRows}</div>
     </div>`;
 }
 
@@ -1784,22 +1821,15 @@ async function runAction(action, el, event) {
       }
       return;
     }
-    case 'advanced-audit': {
-      const path = el.dataset.path;
-      state.auditLoading = true;
-      state.auditError = null;
-      renderDrawerBody();
-      try {
-        const audit = await api('/api/audiophile/audit', { method: 'POST', body: { filepath: path } });
-        state.auditData = audit;
-      } catch (e) {
-        state.auditError = e.message;
-      } finally {
-        state.auditLoading = false;
-        renderDrawerBody();
-      }
+    case 'open-spectrogram':
+      openSpectrogram(el.dataset.path, el.dataset.title || '');
       return;
-    }
+    case 'close-spectrogram':
+      closeSpectrogram();
+      return;
+    case 'toggle-spectrogram-zoom':
+      toggleSpectrogramZoom();
+      return;
     case 'organize-filter':
       state.organizeFilter = el.dataset.filter;
       renderOrganizeView();
@@ -1993,11 +2023,37 @@ function bindEvents() {
       runAction(actionEl.dataset.action, actionEl, event).catch((e) => toast(e.message || 'Lỗi thao tác', 'danger'));
       return;
     }
+    if (event.target.id === 'spectrogram-modal') {
+      closeSpectrogram();
+      return;
+    }
     const trackRow = event.target.closest('[data-track-path]');
     if (trackRow) openTrack(trackRow.dataset.trackPath);
   });
 
   document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && state.spectrogramPath) {
+      event.preventDefault();
+      closeSpectrogram();
+      return;
+    }
+    if (event.key === 'Tab' && state.spectrogramPath) {
+      const modal = $('#spectrogram-modal');
+      if (!modal) return;
+      const focusables = $$('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])', modal)
+        .filter((node) => !node.disabled && node.offsetParent !== null);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+      return;
+    }
     const target = event.target;
     const editing = Boolean(target && (target.matches('input, textarea, select') || target.isContentEditable));
     if (event.key === 'Escape' && state.trackPath && !editing) {

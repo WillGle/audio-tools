@@ -15,6 +15,7 @@
   --line: #dfe3e8;
   --interactive-border: #98a2b3;
   --focus-ring: #2563eb;
+  --overlay: #101828a6;
 
   --accent: #1d4ed8;
   --primary-background: #2563eb;
@@ -123,6 +124,7 @@
   --line: #3a3a40;
   --interactive-border: #71717a;
   --focus-ring: #60a5fa;
+  --overlay: #000000b3;
 
   --accent: #93c5fd;
   --primary-background: #2563eb;
