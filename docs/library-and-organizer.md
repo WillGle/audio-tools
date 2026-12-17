@@ -8,7 +8,7 @@ For each audio file it reads:
 
 - `title`, `artist`, `albumartist`, `album`, `tracknumber`, `discnumber`, `date`/`year`
 - format fields from mutagen info: codec, sample rate, bit depth, channels, duration
-- file size and timestamps
+- file size and timestamps: `size_bytes`, `mtime_ns`, `ctime_ns` (the UI uses `mtime_ns` for the **Mới thêm** song-list sort)
 
 Album artist resolution (`_resolve_album_artists` in `core/organizer.py`, shared by library and organizer):
 
@@ -26,6 +26,10 @@ Album artist resolution (`_resolve_album_artists` in `core/organizer.py`, shared
 Tracks with a real title and artist tag but no album tag are grouped under `Singles` for their artist. Files with no album tag that also lack a real title or artist tag are not assigned to a fake album card: they stay in the `tracks` list with `album_id = null` and `album = ''`, appear in the Library **Chưa gắn album — thiếu metadata** display list with missing-tag badges, are still searchable and available in the sidebar picker, and remain outside organized album folders.
 
 Albums receive a stable short ID from album artist and album title. Each album also gets `cover_track` when a standard cover image exists in the track folder (`cover.jpg`, `folder.jpg`, `front.png`, `AlbumArt.jpg`, etc.). The API serves it through `/api/cover`.
+
+### Song list view
+
+The Library **Bài hát** view lists every track returned by `GET /api/library`, including tracks with `album_id = null`. Columns are Artist — Album — Song (with format, quality badge, and file mtime date); missing-album files show `Chưa gắn album`, untagged files show `Thiếu tên bài` / `Thiếu nghệ sĩ`, and every row opens that track in the universal sidebar. Sort options are A → Z, Z → A (Vietnamese collation over artist, album, title, filename, path), and **Mới thêm** (descending `mtime_ns`, then A → Z). The list renders the first 200 matching tracks with **Hiển thị thêm**, and library search/quality chips apply to it.
 
 Quality results from `audio_scoring.sqlite` are attached only when engine signature, rule version, and file stats still match. Tracks without a current result are shown as `Chưa kiểm tra`.
 
@@ -102,6 +106,17 @@ Limitations:
 - The move uses the same `execute_tiering` journal and `.metadata_organize_rollback.json` as the organizer, so **Khôi phục vị trí cũ** in **Sắp xếp** restores it.
 - The saved quality result and recognition fingerprint index entry are remapped to the new relative path, the open organize preview is cleared, the library snapshot is invalidated, and one Navidrome scan is requested when configured.
 - The Library duplicate report is reloaded by the UI after rename or metadata save so duplicate-name groups and keeper choices reflect the changed files.
+
+## Quality-based conflict cleanup
+
+`POST /api/organize/conflicts` (body `plan_id`) evaluates every `CONFLICT` destination group from the current plan:
+
+- Groups include the existing destination file (if present, labelled `destination`) and every plan source item proposing that destination (labelled `source`); symlinks/missing/unsupported files are skipped and each file carries its tags, size, mtime, and current saved quality result.
+- `POST /api/organize/quality-check` collects the unique files across conflict groups and submits one background BALANCED scoring job (`/api/scoring/jobs`); existing current BALANCED results are reused by the scoring cache, and the UI polls progress with cancel. The job only evaluates conflict files, never whole-library rescans.
+- Quality ranking tiers, highest to lowest: verified Hi-Res (`HIRES_OK`) → lossless CD → fake Hi-Res (`FAKE_HIRES_*`) → review/unknown → lossy → integrity failure/corrupt. Within a tier, lossless files compare score, sample rate, and bit depth; lossy files compare effective bitrate computed from file size and duration before score; final ties stay `tie`.
+- Group status is `unchecked` when any file lacks a current non-preliminary result, `tie` when top ranks are equal, `review` when the top file's tier is corrupt/review (not confident enough to auto-delete), or `ready` with `keep_path` and `remove_paths` when a clear quality winner exists.
+- `POST /api/organize/conflicts/resolve` (body `plan_id`, optional `dest_path`; omit `dest_path` for all ready groups) archives every `remove_path` through `archive_files` into `_Duplicates_Archive/<id>/<relative path>` with SHA-256 journaled in `duplicate_review.sqlite`, rebuilds the organizer preview, and returns the updated plan plus fresh conflict evaluation. Refusing unchecked/tie/review groups returns HTTP 409. Restore uses `POST /api/duplicates/rollback`, which verifies recorded SHA-256 values and never overwrites an existing file.
+- After cleanup, a winning source file becomes `READY` to move into the now-free destination; removing a losing source resolves the conflict without touching the better existing destination. Empty source folders are pruned; sidecars keep their folders. The UI's quality-only filter and per-group/bulk delete buttons call this endpoint with confirmation, and `finish_library_change` invalidates the snapshot and requests a Navidrome scan when files were archived.
 
 ## CLI
 

@@ -11,7 +11,7 @@ uv sync --extra dev
 uv run pytest -q
 ```
 
-Current result: **72 passed**.
+Current result: **75 passed**.
 
 Environment used for the latest run: Linux x86_64 (NixOS development host), Python 3.13, FFmpeg/ffprobe 8.1.3, FLAC 1.5.0. Chromaprint `fpcalc` 1.6.0 and `rsgain` were installed in the user Nix profile; pytest recognition tests mock `fpcalc` and AcoustID HTTP responses instead of depending on host tools, and tests requiring optional tools not on `PATH` gracefully skip or report missing tools. Real `fpcalc` flows were verified separately with local Playwright and in the Docker image (see below).
 
@@ -51,6 +51,8 @@ Coverage includes:
   - metadata-less files with no album stay out of fake `Singles` album cards (`album_id = null`, `album = ''`) while remaining in `tracks` and searchable; real title+artist singles still form `Singles`
   - safe same-folder rename validation (extension preservation, path traversal, overwrite conflict, symlink rejection, missing filename), rollback journal restore, and quality-result remap to the new path
   - duplicate-name keeper persistence, round-trip API, membership validation, and clearing a keeper
+  - organizer conflict quality comparison: quality-rank ordering (Hi-Res/lossless/fake/review/lossy/corrupt, lossy bitrate), unchecked/tie groups refuse deletion, BALANCED quick-check job on only conflict files, resolve endpoint archives the weaker duplicate, rebuilds the preview so the winning source becomes `READY`, and duplicate rollback restores the archived destination
+  - library tracks expose `mtime_ns`/`ctime_ns` for recent-added sorting
   - DSD files remain grouped as DSD
 
 ## Generated fixtures
@@ -108,6 +110,12 @@ The new UI was checked in headless Chromium with Playwright at desktop and mobil
   - clicking a Library unassigned card or duplicate-name file opened the sidebar; duplicate context listed both same-name files, switching rows changed the sidebar track, **Chọn giữ bản này** persisted and reflected in both sidebar and main list, **Đổi tên** renamed in place (group disappeared after rename), and **Sửa metadata** saved and refreshed the drawer title; zero console or page errors
 - 390 px follow-up spot check: Library unassigned list, full-width sidebar, and duplicate-name sidebar context had zero horizontal overflow; the top-bar tools button remained visible; zero console or page errors
 - batch recognition status layout check: the notice body now spans the full notice width, the progress bar matches that width, and the **Dừng** button keeps the same right-edge position when the status/current-file text changes from short to long; zero console or page errors
+- organize conflict cleanup smoke in a temporary vault at 1440 px:
+  - preview showed a `CONFLICT` item with a quality panel stating **Chưa quick check**; **Quick check chất lượng (2 tệp)** started a BALANCED job with progress/cancel and then reported **Có thể dọn theo chất lượng**
+  - panel displayed both files with roles, verdicts/scores (`Lossless CD` vs `Fake Hi-Res — padding bit`), **Nên giữ** / **Nên xóa** badges; the quality-only checkbox filtered to the actionable conflict; **Xóa bản kém** moved the weaker destination into `_Duplicates_Archive`, rebuilt the plan so the winning source became `READY` for `Divide/04 - Shape Of You.flac`, and showed the success message; zero console or page errors
+- library song-list smoke in a temporary vault at 1440 px and 390 px:
+  - segmented switch showed **Album / Bài hát / Bài trùng**; **Bài hát** listed all 4 files with headers `Nghệ sĩ`, `Album`, `Bài hát`, `Định dạng`, `Chất lượng`, `Thêm`
+  - **A → Z** ordered Alpha Artist → Beta Artist → Unknown Artist; **Z → A** reversed it; **Mới thêm** ordered newest mtime first and displayed dates; search filtered the list; clicking a row opened that track in the sidebar; zero horizontal overflow at 390 px and zero console or page errors
 - latest recognition flow with real Chromaprint (`fpcalc` 1.6.0) in a temporary vault: startup auto-indexed the tagged library track; all four Settings toggles were checked by default; Settings rendered as two top-aligned columns on desktop with zero horizontal overflow at 390 px; the metadata editor auto-recognized an untagged copy at 100%; Organize per-row **Nhận diện Chromaprint** → **Điền metadata** and bulk **Nhận diện thiếu metadata** both applied metadata (2/2) and rebuilt the plan; zero console or page errors
 - an earlier recognition flow (index → metadata editor **Nhận diện bài hát** → **Điền vào form** → save) was also verified end-to-end with real Chromaprint in the Docker image at 1440 px and 390 px
 
@@ -128,7 +136,7 @@ python scripts/check_ui.py
 - PowerShell 5.1 scripts, the PyInstaller spec, and the Inno Setup script are built and smoke-tested on `windows-latest` by `.github/workflows/build.yml` (self-test, headless server health, static page, synthetic WAV analysis, silent install, in-place upgrade, silent uninstall keeping data). They are not compiled on the Linux development host.
 - Both workflow YAML files and `docker-compose.yml` parse as valid YAML.
 - Real `fpcalc` recognition test inside the Docker image: indexed a tagged FLAC and matched an untagged copy of the same audio at 100%, returning title/artist/album/year fields. The latest local Playwright smoke used the host-installed `fpcalc`; rebuild the Docker image to pick up the latest default-on toggles and organize-view recognition UI.
-- Python test suite: 72 passed, including desktop launcher tests, metadata editor tests, collaboration album grouping tests, album-only organizer tests, sidebar rename/journal/remap tests, duplicate keeper tests, recognition config/default tests, and recognition tests.
+- Python test suite: 75 passed, including desktop launcher tests, metadata editor tests, collaboration album grouping tests, album-only organizer tests, sidebar rename/journal/remap tests, duplicate keeper tests, organizer conflict quality-cleanup tests, recognition config/default tests, and recognition tests.
 - The GitHub workflows run Python tests for 3.11 and 3.13, frontend checks, Docker build with health smoke check, multi-arch image publish to GHCR on main/tags, and Windows installer build/release attachment.
 
 ## Known limits

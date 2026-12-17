@@ -311,4 +311,4 @@ For all deployment methods, back up the cache directory to keep:
 
 For Docker, the cache lives in the named volume `${PROJECT}_audio-tools-cache`; `scripts/audio-tools-docker.sh update` snapshots it under `<home>/backups/`. For Windows, it is `%LOCALAPPDATA%\AudioTools\cache`. For source installs, it is `AUDIO_TOOLS_CACHE_DIR`.
 
-The music directory itself contains `.metadata_organize_rollback.json` and `_Duplicates_Archive/` when the corresponding actions are used. Keep your own regular backup of music files; the duplicate archive is inside the same vault and does not save disk space.
+The music directory itself contains `.metadata_organize_rollback.json` and `_Duplicates_Archive/` (byte-duplicate archives and quality-conflict cleanup copies) when the corresponding actions are used. Keep your own regular backup of music files; the duplicate archive is inside the same vault and does not save disk space.
