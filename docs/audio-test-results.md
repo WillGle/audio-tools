@@ -95,12 +95,15 @@ python scripts/check_ui.py
 
 `scripts/check_ui.py` parses the HTML, checks duplicate IDs, verifies every CSS variable used in `style.css` exists in `tokens.css`, checks dark-mode tokens exist, and rejects hard-coded hex/rgb/hsl colors in `style.css`.
 
-## Docker and CI verification
+## Docker, packaging, and CI verification
 
-- Local `docker build` completed successfully.
-- Container started with the default `HOST=0.0.0.0`, port 5050, and `GET /api/health` returned status ok.
-- Both workflow YAML files parse as valid YAML.
-- The GitHub workflows run Python tests for 3.11 and 3.13, frontend checks, Docker build with health smoke check, and multi-arch image publish to GHCR on main/tags.
+- Local `docker build -t audio-tools:local .` completed successfully with the version/revision labels.
+- Container smoke test: started as UID/GID 1000, `GET /api/health` returned `{"status":"ok","app":"audio-tools",...}`, `GET /api/library` listed the mounted fixture track, and the static page returned HTTP 200.
+- Docker lifecycle script tested locally with an isolated home/project: `install`, `status`, `update` (cache backup archive created), `uninstall` (music and cache volume kept), reinstall reattaching the volume, and `uninstall --purge --yes` (cache volume removed, music kept).
+- PowerShell 5.1 scripts, the PyInstaller spec, and the Inno Setup script are built and smoke-tested on `windows-latest` by `.github/workflows/build.yml` (self-test, headless server health, static page, synthetic WAV analysis, silent install, in-place upgrade, silent uninstall keeping data). They are not compiled on the Linux development host.
+- Both workflow YAML files and `docker-compose.yml` parse as valid YAML.
+- Python test suite: 52 passed, including desktop launcher config/port/health tests.
+- The GitHub workflows run Python tests for 3.11 and 3.13, frontend checks, Docker build with health smoke check, multi-arch image publish to GHCR on main/tags, and Windows installer build/release attachment.
 
 ## Known limits
 
@@ -108,4 +111,5 @@ python scripts/check_ui.py
 - The upscaling heuristic can flag a genuinely band-limited high-rate master; evidence is shown for review.
 - Lossy-container detection does not guess exact codec or bitrate.
 - No soak test of thousands of files or multi-hour files is included.
-- Docker image does not include `rsgain`; full ReplayGain measurement requires installing it.
+- Docker image does not include `rsgain`; full ReplayGain measurement requires installing it. The Windows bundle includes `rsgain`.
+- The Windows installer is unsigned; Windows SmartScreen may show a warning until the binary is signed with a code-signing certificate.

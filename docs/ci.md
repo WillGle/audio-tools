@@ -1,4 +1,4 @@
-# CI and image builds
+# CI and image/release builds
 
 Two GitHub Actions workflows define checks and releases.
 
@@ -22,7 +22,7 @@ Steps:
 2. Install system tools: `ffmpeg`, `flac`, `libchromaprint-tools`.
 3. Set up `uv` with cache keyed by `uv.lock`.
 4. `uv sync --frozen --extra dev`.
-5. `python -m compileall -q app.py core organize_library.py check_hires.py`.
+5. `python -m compileall -q app.py core run_desktop.py organize_library.py check_hires.py`.
 6. `uv run pytest -q`.
 7. `uv run python check_hires.py` (help text smoke check).
 
@@ -87,6 +87,34 @@ Image name: `ghcr.io/<owner>/<repo>`.
 
 Permissions: workflow requests `contents: read` and `packages: write`. If repository or organization policy blocks package writes, enable it in Settings → Actions → General → Workflow permissions or replace the token with a PAT secret.
 
+### `windows`
+
+Runs on `windows-latest` after CI passes.
+
+Steps:
+
+1. Checkout repository.
+2. Resolve installer version from a `v*` tag or `APP_VERSION` in `app.py` (must be `x.y.z`).
+3. Set up Python 3.12 x64 and install `requirements.txt` plus `pyinstaller`.
+4. Cache downloaded Windows tools under `packaging/windows/.cache`, install Inno Setup 6 via Chocolatey.
+5. Run `packaging/windows/build-installer.ps1`:
+   - downloads and verifies FFmpeg 8.1 shared, FLAC 1.5.0, rsgain 3.8, and Chromaprint fpcalc 1.6.2 into `packaging/windows/tools`;
+   - builds the portable onedir app with PyInstaller `AudioTools.spec` into `build/windows/dist/AudioTools`;
+   - compiles `packaging/windows/AudioTools.iss` into `build/windows/installer/AudioTools-Setup-<version>.exe` and writes a `.sha256` file.
+6. Smoke-test the built executable:
+   - `AudioTools.exe --self-test` must exit 0 (bundled tools, static files, scoring rules, app import);
+   - `AudioTools.exe --headless --no-browser` must serve `/api/health` with `app=audio-tools` and `/` with HTTP 200;
+   - generate a synthetic WAV file in the music folder and call `POST /api/scoring/analyze` to verify bundled FFmpeg/ffprobe run inside the frozen app.
+7. Smoke-test the installer lifecycle silently:
+   - install to a temporary app directory with a pre-seeded music folder in `%APPDATA%\AudioTools\config.ini`;
+   - verify the executable and preserved music folder;
+   - run the installer again as an in-place upgrade;
+   - run the uninstaller with `/VERYSILENT /SUPPRESSMSGBOXES` and verify application files are removed while the music folder and cache marker file remain.
+8. Upload `AudioTools-Setup-<version>.exe` and `.sha256` as an Actions artifact.
+9. For tags `v*`, create or reuse the GitHub Release and attach the installer and checksum. This requires job-level `contents: write`.
+
+The job sets `contents: write`; the default token can publish releases when repository Actions permissions allow it.
+
 ## Local equivalent
 
 ```bash
@@ -99,11 +127,25 @@ uv run python check_hires.py
 node --check static/app.js
 python scripts/check_ui.py
 
-# Docker build and smoke test
+# Docker build, container smoke test, and lifecycle script test
 docker build -t audio-tools:local .
 docker run -d --name audio-tools-local -p 5050:5050 -v "$PWD/tests:/music:ro" audio-tools:local
 curl -fsS http://127.0.0.1:5050/api/health
 docker rm -f audio-tools-local
+
+./scripts/audio-tools-docker.sh install --home /tmp/audio-tools-test \
+  --project audio-tools-test --image audio-tools:local --no-pull \
+  --music-dir /tmp/music-test --port 5058 --bind 127.0.0.1
+./scripts/audio-tools-docker.sh status --home /tmp/audio-tools-test --project audio-tools-test
+./scripts/audio-tools-docker.sh update --home /tmp/audio-tools-test --project audio-tools-test --no-pull
+./scripts/audio-tools-docker.sh uninstall --home /tmp/audio-tools-test --project audio-tools-test --purge --yes
+```
+
+Windows installer (run on Windows with Python 3.12 x64 and Inno Setup 6):
+
+```powershell
+python -m pip install -r requirements.txt pyinstaller
+powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1 -Version 2.0.0
 ```
 
 The test suite needs `ffmpeg` and `flac` in `PATH`. `fpcalc` and `rsgain` are optional.

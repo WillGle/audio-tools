@@ -40,7 +40,19 @@ Shared music directory (HIRES_VAULT_DIR) and cache directory (AUDIO_TOOLS_CACHE_
 | `core/navidrome_config.py` | Server-side Navidrome settings stored with mode `0600`. |
 | `core/audiophile_engine.py` | Optional advanced diagnostics: DSD noise check, ReplayGain measurement, gapless check, full audit, album audit. |
 | `core/fingerprint.py` | `fpcalc` wrapper and fingerprint comparison. |
-| `core/paths.py` | Cache directory resolver and path containment guard. |
+| `core/paths.py` | Resource root (including PyInstaller `_MEIPASS`), cache directory resolver, and path containment guard. |
+
+## Packaging and launcher
+
+| Path | Responsibility |
+| --- | --- |
+| `run_desktop.py` | Windowed/desktop launcher: reads `%APPDATA%\AudioTools\config.ini`, sets music/cache/PATH for bundled tools, handles port conflicts and single-instance browser opening, starts Uvicorn, and provides the Tk control window plus `--headless`/`--self-test` modes. |
+| `Dockerfile`, `docker-entrypoint.sh` | Linux image with FFmpeg/FLAC/Chromaprint, `gosu` entrypoint honoring `PUID`/`PGID`, health check, and configurable internal port. |
+| `scripts/audio-tools-docker.sh` | Docker lifecycle helper: `install`, `update` (pull, cache snapshot, recreate), `uninstall` (keep or purge cache), `status`, `logs`. |
+| `packaging/windows/AudioTools.spec` | PyInstaller onedir build collecting the app, static assets, scoring rules/sources, and bundled tools. |
+| `packaging/windows/fetch-tools.ps1` | Downloads and verifies Windows FFmpeg/FLAC/rsgain/fpcalc builds and licenses into `tools/`. |
+| `packaging/windows/AudioTools.iss` | Inno Setup per-user installer with music folder selection, in-place upgrade, shortcuts, and optional cache/settings removal on uninstall. |
+| `packaging/windows/build-installer.ps1` | Local and CI build driver for PyInstaller and Inno Setup. |
 
 ## Frontend files
 

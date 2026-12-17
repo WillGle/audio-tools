@@ -8,7 +8,7 @@ All documentation for Audio Tools 2.x is in plain English. The product UI itself
 - [Detectors and dependencies](audio-detectors.md): tools used, licenses, and optional detectors.
 - [Test results](audio-test-results.md): automated tests, synthetic fixtures, measured examples, UI checks, and limitations.
 - [UI and UI3 rules](ui.md): navigation, focus view, drawers, UI3 tokens, accessibility, and responsive layout.
-- [Deployment](deployment.md): Docker Compose, systemd, reverse proxy, and Navidrome pairing.
-- [CI and image builds](ci.md): GitHub Actions workflows, checks, GHCR tags, and local commands.
+- [Deployment](deployment.md): Docker image install/update/uninstall, Windows installer and update flow, systemd, reverse proxy, and Navidrome pairing.
+- [CI and image builds](ci.md): GitHub Actions workflows, Windows installer builds, checks, GHCR tags, and local commands.
 
 Generated example outputs from the current scoring engine are in [`examples/`](examples/).

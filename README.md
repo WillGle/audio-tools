@@ -26,9 +26,56 @@ Quality verdicts are based on file evidence. A spectral cutoff or padding patter
 - [CI and image builds](docs/ci.md)
 - [Navidrome LXC guide](NAVIDROME_LXC_GUIDE.md)
 
-## Requirements
+## Install
 
-### Python
+### Linux / homelab: Docker image
+
+The published image supports `linux/amd64` and `linux/arm64`. The helper script manages install, update, and uninstall while keeping your music directory untouched:
+
+```bash
+# Install (writes /opt/audio-tools/docker-compose.yml + .env and starts the service)
+sudo ./scripts/audio-tools-docker.sh install --music-dir /srv/music --port 5050
+
+# Update to a newer image (pulls, recreates the container, keeps music + cache, backs up the cache volume)
+sudo ./scripts/audio-tools-docker.sh update
+sudo ./scripts/audio-tools-docker.sh update --version 2.0.0
+
+# Status / logs
+sudo ./scripts/audio-tools-docker.sh status
+sudo ./scripts/audio-tools-docker.sh logs
+
+# Uninstall (keeps the cache volume and backups by default; music is never removed)
+sudo ./scripts/audio-tools-docker.sh uninstall
+sudo ./scripts/audio-tools-docker.sh uninstall --purge   # also removes cache volume + backups
+```
+
+`sudo` is only needed for `/opt/audio-tools` and Docker permissions; pass `--home DIR` to use another directory. The container runs as `PUID`/`PGID` (defaults to the installing user) so organized files stay writable on the host. A direct image run also works:
+
+```bash
+docker run -d --name audio-tools --restart unless-stopped \
+  -p 5050:5050 \
+  -v /srv/music:/music \
+  -v audio-tools-cache:/cache \
+  -e PUID=1000 -e PGID=1000 \
+  ghcr.io/willgle/audio-tools:latest
+```
+
+### Windows x64: installer `.exe`
+
+Download `AudioTools-Setup-<version>.exe` from [GitHub Releases](https://github.com/WillGle/audio-tools/releases) and run it. The installer is per-user and does not need administrator rights.
+
+- **Install**: choose the music library folder; the installer creates it if needed. It installs the portable app (including bundled `ffmpeg`, `ffprobe`, `flac`, `rsgain`, and `fpcalc`) under `%LOCALAPPDATA%\Programs\AudioTools`, saves settings in `%APPDATA%\AudioTools\config.ini`, and creates Start Menu and optional Desktop shortcuts.
+- **Run**: launch **Audio Tools**; a small control window opens and the browser opens `http://127.0.0.1:5050/`. If port 5050 is busy, the launcher picks the next free port. Cache, logs, and databases live in `%LOCALAPPDATA%\AudioTools\cache`.
+- **Update**: run the newer `AudioTools-Setup-<version>.exe`. It detects the existing installation, closes the running app, and upgrades in place while preserving the selected music folder, settings, cache, and tag backups. Music files are never modified by the installer.
+- **Uninstall**: use Windows **Settings → Apps** or the Start Menu uninstaller. The uninstaller asks whether to delete cached analysis data and settings (default: keep them). It never deletes your music folder.
+
+The desktop app also accepts `--vault PATH`, `--cache-dir PATH`, `--port PORT`, `--no-browser`, `--headless`, and `--self-test`. See [docs/deployment.md](docs/deployment.md) for installer layout, update details, and local build instructions.
+
+### From source (Python)
+
+#### Requirements
+
+##### Python
 
 ```bash
 pip install -r requirements.txt
@@ -36,7 +83,7 @@ pip install -r requirements.txt
 uv run python app.py
 ```
 
-### System tools
+##### System tools
 
 These tools must be in `PATH`:
 
@@ -75,9 +122,12 @@ The app has no built-in login. If it is reachable from a LAN or the internet, pu
 
 ### Docker Compose with Navidrome
 
-Set `MUSIC_DIR` to the real music directory, then run:
+Set `MUSIC_DIR` to the real music directory. Use the published image or build locally:
 
 ```bash
+MUSIC_DIR=/srv/music docker compose pull
+MUSIC_DIR=/srv/music docker compose up -d
+# or, building the image from this checkout:
 MUSIC_DIR=/srv/music docker compose up -d --build
 ```
 
@@ -172,9 +222,9 @@ The test suite generates synthetic audio in a temporary directory. It covers ups
   - Python tests on Ubuntu with `ffmpeg`, `flac`, and `libchromaprint-tools`; Python 3.11 and 3.13; `uv sync --frozen`.
   - JavaScript syntax check, HTML parse check, and UI3 token audit (`scripts/check_ui.py`).
   - Docker build without push, then a container health check on `/api/health`.
-- [`.github/workflows/build.yml`](.github/workflows/build.yml) runs on pushes to `main`, tags `v*`, and manual dispatch. It runs CI first, then builds and pushes `linux/amd64` and `linux/arm64` images to GHCR:
-  - `ghcr.io/<owner>/<repo>:main`, `:latest`, `:sha-...`;
-  - tag `v2.0.0` also produces `:2.0.0`, `:2.0`, and `:v2.0.0`.
+- [`.github/workflows/build.yml`](.github/workflows/build.yml) runs on pushes to `main`, tags `v*`, and manual dispatch. It runs CI first, then:
+  - builds and pushes `linux/amd64` and `linux/arm64` images to GHCR (`ghcr.io/<owner>/<repo>:main`, `:latest`, `:sha-...`; tag `v2.0.0` also produces `:2.0.0`, `:2.0`, and `:v2.0.0`);
+  - builds the Windows x64 portable app and Inno Setup installer on `windows-latest`, smoke-tests the executable and installer lifecycle, uploads the installer artifact, and attaches `AudioTools-Setup-<version>.exe` plus its `.sha256` to the GitHub Release for `v*` tags.
 
 See [docs/ci.md](docs/ci.md) for details and permissions notes.
 

@@ -1,81 +1,25 @@
-# Homelab deployment
+# Deployment
 
-Audio Tools is designed to run as one service beside Navidrome or another Subsonic-compatible server.
+Audio Tools runs as one service beside Navidrome or another Subsonic-compatible server. Three supported deployment methods are Docker (Linux), the Windows `.exe` installer, and a source/systemd install.
 
 ## Environment variables
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `HIRES_VAULT_DIR` | `/mnt/vault/GleVault/Hires` | Music root. All API paths must resolve inside it. |
-| `AUDIO_TOOLS_CACHE_DIR` | `./cache` (or `/tmp/audio-tools/cache` on Vercel) | Persistent state. Mount a volume or host path in production. |
-| `HOST` | `127.0.0.1` | Set `0.0.0.0` in containers or for LAN access. |
+| `HIRES_VAULT_DIR` | `/mnt/vault/GleVault/Hires` (source) / `/music` (Docker) | Music root. All API paths must resolve inside it. |
+| `AUDIO_TOOLS_CACHE_DIR` | `./cache` (source), `/cache` (Docker), `%LOCALAPPDATA%\AudioTools\cache` (Windows app) | Persistent state: SQLite databases, Navidrome config, rollback logs, spectrograms, tag backups, logs. |
+| `HOST` | `127.0.0.1` | Set `0.0.0.0` in containers for LAN access. |
 | `PORT` | `5050` | HTTP port. |
+| `PUID` / `PGID` | `1000` / `1000` | Docker only. UID/GID used for files written into the mounted music directory. |
 
 Run one app worker. SQLite files and the in-memory semaphore assume a single process. Do not scale this app to multiple replicas sharing the cache directory.
 
-## Docker Compose
+## Docker image (Linux)
 
-`docker-compose.yml` contains both services:
-
-```yaml
-services:
-  audio-tools:
-    build: .
-    environment:
-      HIRES_VAULT_DIR: /music
-      AUDIO_TOOLS_CACHE_DIR: /cache
-      HOST: 0.0.0.0
-      PORT: 5050
-    volumes:
-      - ${MUSIC_DIR:-./music}:/music
-      - audio-tools-cache:/cache
-    ports:
-      - "5050:5050"
-    depends_on:
-      - navidrome
-
-  navidrome:
-    image: deluan/navidrome:latest
-    environment:
-      ND_MUSICFOLDER: /music
-      ND_DATAFOLDER: /data
-      ND_PORT: 4533
-    volumes:
-      - ${MUSIC_DIR:-./music}:/music
-      - navidrome-data:/data
-    ports:
-      - "4533:4533"
-```
-
-Start:
+The build workflow publishes multi-arch images (`linux/amd64`, `linux/arm64`):
 
 ```bash
-MUSIC_DIR=/srv/music docker compose up -d --build
-```
-
-If you already run Navidrome separately, delete the `navidrome` service and the `depends_on` line from `audio-tools`. Mount the same music directory into both services. The mount path can differ between services.
-
-The image is based on `python:3.12-slim` and installs:
-
-- `ffmpeg`
-- `flac`
-- `libchromaprint-tools` (`fpcalc`)
-- `curl` for the container health check
-
-The default image does not install `rsgain`. The quality-tag action works without it. To measure ReplayGain, install `rsgain >= 3.6` in the image or place it in `PATH`.
-
-Health check:
-
-```bash
-curl http://localhost:5050/api/health
-```
-
-## Pulling a prebuilt image
-
-The build workflow publishes multi-arch images (`linux/amd64`, `linux/arm64`) to GHCR:
-
-```bash
-docker pull ghcr.io/<owner>/audio-tools:latest
+docker pull ghcr.io/willgle/audio-tools:latest
 ```
 
 If the GHCR package is private:
@@ -86,7 +30,167 @@ echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
 
 The token needs `read:packages`. Package visibility and access are controlled in GitHub package settings.
 
-## systemd
+The image is based on `python:3.12-slim` and includes:
+
+- `ffmpeg` and `ffprobe`
+- `flac`
+- `libchromaprint-tools` (`fpcalc`)
+- `curl` for the container health check
+- `gosu` for dropping root to `PUID`/`PGID` at startup
+
+The default image does not install `rsgain`. Quality classification tags work without it. To write ReplayGain tags, build a custom image that installs `rsgain >= 3.6` or place `rsgain` in `PATH`.
+
+Container defaults:
+
+- Music root: `/music` (mount your library read/write)
+- Cache: `/cache` (mount a named volume or host directory)
+- Internal HTTP port: `5050`
+- Runtime user: `PUID:PGID` (default `1000:1000`; set `PUID`/`PGID` to the host owner of the music directory)
+
+### Managed install, update, and uninstall
+
+`scripts/audio-tools-docker.sh` writes a Compose file and `.env` into `/opt/audio-tools` (override with `--home DIR` or `AUDIO_TOOLS_HOME`) and uses the Compose project `audio-tools` (override with `--project NAME`).
+
+```bash
+# Install: requires the music directory; creates it if missing.
+sudo ./scripts/audio-tools-docker.sh install --music-dir /srv/music --port 5050
+# Bind to localhost only:
+sudo ./scripts/audio-tools-docker.sh install --music-dir /srv/music --bind 127.0.0.1
+
+# Check status and follow logs
+sudo ./scripts/audio-tools-docker.sh status
+sudo ./scripts/audio-tools-docker.sh logs
+
+# Update: pull the image, snapshot the cache volume, recreate the container.
+sudo ./scripts/audio-tools-docker.sh update
+sudo ./scripts/audio-tools-docker.sh update --version 2.0.0
+
+# Uninstall: stops and removes the container/network; keeps cache volume and backups.
+sudo ./scripts/audio-tools-docker.sh uninstall
+# Also delete the cache volume and backups (asks for confirmation unless --yes):
+sudo ./scripts/audio-tools-docker.sh uninstall --purge
+```
+
+Install options: `--music-dir DIR`, `--port PORT`, `--bind ADDR`, `--image IMAGE`, `--version TAG`, `--puid UID`, `--pgid GID`, `--home DIR`, `--project NAME`, `--no-pull` (use a local image, useful for testing).
+
+Data rules:
+
+- **Music directory**: never deleted or modified by install/update/uninstall. The app itself may edit files when you explicitly organize, tag, or edit metadata in the UI.
+- **Cache volume**: named `${PROJECT}_audio-tools-cache`. It survives updates and normal uninstall, so a reinstall reattaches existing analysis results, Navidrome settings, and tag backups. Only `uninstall --purge` removes it.
+- **Update backup**: before recreating the container, `update` writes a compressed snapshot of the cache volume to `<home>/backups/cache-<UTC timestamp>.tar.gz` and keeps the newest 5 files. If the backup fails, the update continues with a warning.
+- **Config**: `<home>/docker-compose.yml` and `<home>/.env` (mode `0600`). Re-run `install` only after uninstalling, or edit the `.env` values and run `update`/Compose manually.
+
+The script auto-detects `SUDO_UID`/`SUDO_GID` when run with `sudo`, so files written into the music directory are owned by the invoking user. If the music directory is owned by a different user, pass `--puid`/`--pgid` explicitly.
+
+### Manual Docker Compose
+
+`docker-compose.yml` in the repository contains both Audio Tools and Navidrome sharing `MUSIC_DIR`:
+
+```bash
+# Use the published image:
+MUSIC_DIR=/srv/music docker compose pull
+MUSIC_DIR=/srv/music docker compose up -d
+
+# Or build from source:
+MUSIC_DIR=/srv/music docker compose up -d --build
+```
+
+Mount the same music directory into Navidrome and Audio Tools. The mount path can differ between services. Remove the `navidrome` service and `depends_on` entry if you already run Navidrome separately.
+
+Health check:
+
+```bash
+curl http://localhost:5050/api/health
+# {"status":"ok","app":"audio-tools","version":"2.0.0",...}
+```
+
+Container logs and health:
+
+```bash
+docker logs -f audio-tools
+docker inspect --format '{{.State.Health.Status}}' audio-tools
+```
+
+## Windows x64 installer
+
+The Windows build produces a portable application folder and an Inno Setup installer named `AudioTools-Setup-<version>.exe`. It is attached to GitHub Releases for tags such as `v2.0.0`.
+
+Requirements: Windows 10/11 x64 (or Windows Server 2019/2022 x64). No separate Python, FFmpeg, or FLAC installation is needed; the app bundles them.
+
+### Install flow
+
+1. Run `AudioTools-Setup-<version>.exe`. The installer is per-user (`PrivilegesRequired=lowest`) and installs by default to `%LOCALAPPDATA%\Programs\AudioTools`.
+2. Choose the music library folder on the **Thư viện nhạc** page. It defaults to `Documents\Music`, is created if missing, and is remembered for later upgrades.
+3. Optional: enable the Desktop shortcut task (unchecked by default). A Start Menu shortcut is always created.
+4. At the end, **Khởi chạy Audio Tools** is checked. The launcher starts the local server and opens `http://127.0.0.1:5050/` in the default browser.
+
+Installed layout:
+
+| Path | Contents |
+| --- | --- |
+| `%LOCALAPPDATA%\Programs\AudioTools\AudioTools.exe` | Desktop launcher and local server. |
+| `%LOCALAPPDATA%\Programs\AudioTools\_internal\tools\` | Bundled `ffmpeg.exe`, `ffprobe.exe`, `flac.exe`, `rsgain.exe`, `fpcalc.exe`, required DLLs, presets, and third-party license files. |
+| `%APPDATA%\AudioTools\config.ini` | Installer-written settings: `music_dir`, `port`, `open_browser`. |
+| `%LOCALAPPDATA%\AudioTools\cache\` | Persistent state (SQLite databases, Navidrome config, tag backups, spectrograms). |
+| `%LOCALAPPDATA%\AudioTools\cache\logs\audio-tools.log` | Runtime log file. |
+
+### Running
+
+Launching `AudioTools.exe` opens a small control window showing the music folder, cache, log path, and current URL, with **Mở giao diện** and **Dừng và thoát** buttons.
+
+- The launcher opens the browser once the server is healthy.
+- If Audio Tools is already running on the configured port, launching `AudioTools.exe` again opens the existing web UI instead of starting a second server.
+- If another program uses port 5050, the launcher picks the next free port (up to 25 ports ahead) and shows it in the control window and browser URL.
+- Closing the control window or clicking **Dừng và thoát** stops the server gracefully.
+- Changing the music folder without reinstalling: edit `music_dir=` in `%APPDATA%\AudioTools\config.ini` (or set `HIRES_VAULT_DIR`) and restart the app.
+
+Command-line flags for `AudioTools.exe`:
+
+- `--vault PATH` — override the music library root.
+- `--cache-dir PATH` — override the cache directory.
+- `--port PORT` — preferred HTTP port.
+- `--no-browser` — start without opening the browser.
+- `--headless` — run the server without the Tk control window (for scripts/tests).
+- `--self-test` — verify bundled tools, static files, and app imports, then exit with code 0 or 1.
+
+### Update flow
+
+Run the newer `AudioTools-Setup-<version>.exe` over the existing installation:
+
+- The installer uses the same `AppId`, closes the running `AudioTools.exe` through Restart Manager, and replaces files in place.
+- The music-library page is pre-filled from the existing `%APPDATA%\AudioTools\config.ini`, so the previous folder is preserved by default.
+- `%LOCALAPPDATA%\AudioTools\cache` (analysis results, tag backups, Navidrome config) and `%APPDATA%\AudioTools\config.ini` are preserved.
+- Music files are never touched by the installer.
+
+### Uninstall flow
+
+Use Windows **Settings → Apps → Audio Tools → Uninstall**, or the Start Menu uninstaller.
+
+- The uninstaller removes the application files and shortcuts.
+- It asks whether to delete cached analysis data and settings under `%LOCALAPPDATA%\AudioTools` and `%APPDATA%\AudioTools` (default is **No**, keep them).
+- The music folder is never deleted.
+- Silent uninstall (`unins000.exe /VERYSILENT /SUPPRESSMSGBOXES`) keeps cache and settings by default.
+
+### Building the Windows installer locally
+
+Requirements on Windows: Python 3.12 x64, Inno Setup 6 (for `ISCC.exe`), PowerShell, and internet access for the first tool download.
+
+```powershell
+python -m pip install -r requirements.txt pyinstaller
+powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1 -Version 2.0.0
+```
+
+Outputs:
+
+- Portable app folder: `build\windows\dist\AudioTools\`
+- Installer: `build\windows\installer\AudioTools-Setup-2.0.0.exe`
+- Checksum: `build\windows\installer\AudioTools-Setup-2.0.0.exe.sha256`
+
+`fetch-tools.ps1` downloads pinned versions of FLAC 1.5.0, rsgain 3.8, and Chromaprint fpcalc 1.6.2 with SHA-256 verification, plus the FFmpeg 8.1 shared Windows build from FFmpeg-Builds. Downloads are cached in `packaging\windows\.cache`. Third-party binaries are placed in `packaging\windows\tools` (git-ignored) and bundled into the installer with their license files.
+
+The CI workflow builds the installer on `windows-latest`; see [ci.md](ci.md).
+
+## systemd (source install)
 
 Example unit file: `deploy/audio-tools.service`.
 
@@ -132,6 +236,25 @@ sudo systemctl enable --now audio-tools
 
 Adjust paths and the service user. The user needs read/write access to the music directory and cache directory.
 
+Update a source install by updating the checkout and restarting the service:
+
+```bash
+sudo systemctl stop audio-tools
+git pull --ff-only
+# reinstall Python dependencies if requirements changed
+sudo systemctl start audio-tools
+```
+
+Uninstall:
+
+```bash
+sudo systemctl disable --now audio-tools
+sudo rm -f /etc/systemd/system/audio-tools.service
+sudo rm -rf /opt/audio-tools /var/lib/audio-tools
+# remove /etc/audio-tools/env only if you do not need the settings
+# /srv/music is never removed
+```
+
 ## Navidrome or Subsonic pairing
 
 Open **Cài đặt** → **Navidrome / Subsonic**:
@@ -157,16 +280,18 @@ The app has no login page. For any untrusted network:
 - consider HTTP basic auth plus HTTPS
 - do not expose the raw port to the internet
 
-The app only listens on `127.0.0.1` by default outside containers, which is the safest default for local use.
+The source app listens on `127.0.0.1` by default. The Windows launcher also binds `127.0.0.1`. The Docker image listens on all interfaces inside the container; the managed script publishes it on `0.0.0.0` by default (`--bind 127.0.0.1` for local-only), and the Compose file uses `${BIND_ADDRESS:-0.0.0.0}:${PORT:-5050}:5050`.
 
 ## Backups
 
-Back up `AUDIO_TOOLS_CACHE_DIR` to keep:
+For all deployment methods, back up the cache directory to keep:
 
 - `navidrome.json`
 - `tag_backups.sqlite` (needed for tag restore/rollback)
 - `duplicate_review.sqlite`
 - `audio_scoring.sqlite`
 - scan caches
+
+For Docker, the cache lives in the named volume `${PROJECT}_audio-tools-cache`; `scripts/audio-tools-docker.sh update` snapshots it under `<home>/backups/`. For Windows, it is `%LOCALAPPDATA%\AudioTools\cache`. For source installs, it is `AUDIO_TOOLS_CACHE_DIR`.
 
 The music directory itself contains `.metadata_organize_rollback.json` and `_Duplicates_Archive/` when the corresponding actions are used. Keep your own regular backup of music files; the duplicate archive is inside the same vault and does not save disk space.
