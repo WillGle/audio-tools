@@ -32,8 +32,10 @@ class Process:
         if os.name == 'posix':
             args = [sys.executable, str(Path(__file__).resolve()), str(memory_mb), *args]
         try:
+            flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
             self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, env={**os.environ, 'LC_ALL': 'C'})
+                                         stderr=subprocess.PIPE, env={**os.environ, 'LC_ALL': 'C'},
+                                         creationflags=flags)
         except OSError as exc:
             raise ToolError('Không khởi chạy được công cụ') from exc
         self.q = queue.Queue(maxsize=4)

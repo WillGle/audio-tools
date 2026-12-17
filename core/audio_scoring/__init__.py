@@ -19,15 +19,31 @@ ENGINE_VERSION = '2.0.0'
 NO_PROVENANCE = 'Không thể xác minh nguồn master chỉ từ file này. Điểm là chỉ số bằng chứng, không phải xác suất file thật.'
 
 
+def _config_path():
+    local = Path(__file__).with_name('rules.v1.json')
+    if local.is_file():
+        return local
+    from core.paths import resource_path
+    return resource_path('core', 'audio_scoring', 'rules.v1.json')
+
+
 def load_config():
-    return json.loads(Path(__file__).with_name('rules.v1.json').read_text(encoding='utf8'))
+    return json.loads(_config_path().read_text(encoding='utf8'))
 
 
 @lru_cache(maxsize=1)
 def engine_signature():
     digest = hashlib.sha256()
-    for path in sorted(Path(__file__).parent.glob('*.py')):
-        digest.update(path.read_bytes())
+    sources = sorted(Path(__file__).parent.glob('*.py'))
+    if sources:
+        for path in sources:
+            digest.update(path.read_bytes())
+    else:
+        # Frozen builds bundle the scoring sources as data as well; fall back to the
+        # executable/archive if that data is absent.
+        import sys
+        anchor = Path(sys.executable if getattr(sys, 'frozen', False) else __file__)
+        digest.update(anchor.read_bytes())
     return digest.hexdigest()
 
 

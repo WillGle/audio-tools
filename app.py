@@ -29,7 +29,7 @@ from core.navidrome import (
     trigger_navidrome_scan,
 )
 from core.navidrome_config import public_config, read_config, resolve_config, write_config
-from core.paths import cache_directory, vault_path
+from core.paths import cache_directory, resource_root, vault_path
 from core.tagger import (
     apply_audiophile_tags,
     revert_audiophile_tags,
@@ -37,7 +37,7 @@ from core.tagger import (
 )
 from core.vault_tiering import AUDIO_EXTENSIONS, execute_tiering, rollback_vault_tiering
 
-TOOLS_DIR = Path(__file__).resolve().parent
+TOOLS_DIR = resource_root()
 ROOT_DIR = Path(os.environ.get('HIRES_VAULT_DIR', '/mnt/vault/GleVault/Hires')).resolve()
 CACHE_DIR = cache_directory()
 SPECTROGRAM_CACHE = CACHE_DIR / 'spectrograms'
@@ -154,8 +154,8 @@ def library_snapshot(force=False):
 
 @app.get('/api/health')
 def health():
-    return {'status': 'ok', 'version': APP_VERSION, 'root_directory': str(ROOT_DIR),
-            'root_exists': ROOT_DIR.is_dir()}
+    return {'status': 'ok', 'app': 'audio-tools', 'version': APP_VERSION,
+            'root_directory': str(ROOT_DIR), 'root_exists': ROOT_DIR.is_dir()}
 
 
 @app.get('/api/status')

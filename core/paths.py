@@ -1,10 +1,36 @@
 from pathlib import Path
 import os
+import sys
+
+
+def resource_root():
+    """Directory that holds bundled static files and read-only data."""
+    frozen_root = getattr(sys, '_MEIPASS', None)
+    if frozen_root:
+        return Path(frozen_root)
+    return Path(__file__).resolve().parent.parent
+
+
+def resource_path(*parts):
+    return resource_root().joinpath(*parts)
 
 
 def cache_directory():
-    default = Path('/tmp/audio-tools/cache') if os.environ.get('VERCEL') else Path(__file__).resolve().parent.parent / 'cache'
-    path = Path(os.environ.get('AUDIO_TOOLS_CACHE_DIR', str(default))).expanduser().resolve()
+    if os.environ.get('AUDIO_TOOLS_CACHE_DIR'):
+        default = Path(os.environ['AUDIO_TOOLS_CACHE_DIR']).expanduser()
+    elif os.environ.get('VERCEL'):
+        default = Path('/tmp/audio-tools/cache')
+    elif getattr(sys, 'frozen', False):
+        if os.name == 'nt':
+            base = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData' / 'Local'))
+            default = base / 'AudioTools' / 'cache'
+        elif sys.platform == 'darwin':
+            default = Path.home() / 'Library' / 'Application Support' / 'AudioTools' / 'cache'
+        else:
+            default = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'audio-tools'
+    else:
+        default = Path(__file__).resolve().parent.parent / 'cache'
+    path = Path(default).expanduser().resolve()
     path.mkdir(parents=True, exist_ok=True)
     return path
 
