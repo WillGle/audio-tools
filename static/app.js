@@ -64,6 +64,14 @@ const state = {
   metadataData: null,
   metadataDraft: null,
   metadataError: null,
+  metadataCandidates: null,
+  metadataRecognizing: false,
+  metadataRecognitionError: null,
+  metadataRecognitionMeta: null,
+  recognition: null,
+  recognitionKeyDraft: '',
+  recognitionMessage: null,
+  recognitionPollTimer: null,
   lastFocusEl: null,
 };
 
@@ -150,6 +158,13 @@ function fmtBytes(bytes) {
     i += 1;
   }
   return `${value >= 10 || i === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[i]}`;
+}
+
+function fmtDateTime(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString('vi-VN');
 }
 
 function fmtDuration(seconds) {
@@ -365,6 +380,30 @@ async function loadStatus() {
   state.navidrome = state.status.navidrome;
   if (state.navidrome) state.settingsDraft = null;
   updateSidebar();
+}
+
+async function loadRecognitionStatus() {
+  try {
+    state.recognition = await api('/api/recognize/status');
+  } catch (e) {
+    if (state.recognition) state.recognition.error = e.message;
+  }
+  scheduleRecognitionPoll();
+  return state.recognition;
+}
+
+function scheduleRecognitionPoll() {
+  if (state.recognitionPollTimer) {
+    clearTimeout(state.recognitionPollTimer);
+    state.recognitionPollTimer = null;
+  }
+  const running = Boolean(state.recognition && state.recognition.index && state.recognition.index.running);
+  if (!running) return;
+  state.recognitionPollTimer = setTimeout(async () => {
+    state.recognitionPollTimer = null;
+    await loadRecognitionStatus();
+    if (state.view === 'settings') render();
+  }, 1500);
 }
 
 async function loadLibrary(force = false) {
@@ -618,7 +657,12 @@ function setView(view) {
   } else {
     render();
   }
-  if (view === 'settings') loadPlaylists();
+  if (view === 'settings') {
+    loadPlaylists();
+    loadRecognitionStatus().then(() => {
+      if (state.view === 'settings') render();
+    });
+  }
   window.scrollTo(0, 0);
 }
 
@@ -1273,6 +1317,9 @@ function renderSettingsView() {
   const stats = st.stats || {};
   const test = state.navidromeTest;
   const playlists = state.playlists;
+  const rec = state.recognition;
+  const recIndex = rec && rec.index ? rec.index : {};
+  const recMsg = state.recognitionMessage;
   $('#view').innerHTML = `
     <div class="page-head">
       <div>
@@ -1295,6 +1342,38 @@ function renderSettingsView() {
         </dl>
         <div class="row">
           <button type="button" class="wt-button" data-action="toggle-theme">Chuyển giao diện sáng/tối</button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="recognition-settings-title">
+        <div class="section-head">
+          <h2 id="recognition-settings-title">Nhận diện bài hát</h2>
+          <span class="badge tone-${rec && rec.fpcalc_available ? 'ok' : 'warn'}">${rec && rec.fpcalc_available ? 'Sẵn sàng' : 'Thiếu fpcalc'}</span>
+        </div>
+        <p class="wt-description">Trích vân tay âm thanh Chromaprint để tìm bài hát khi metadata trống: khớp với bài đã có tag trong thư viện, và có thể tra AcoustID. Khi bật AcoustID, chỉ vân tay và thời lượng được gửi đi — không gửi nội dung âm thanh.</p>
+        ${rec && !rec.fpcalc_available ? '<div class="notice danger"><span>Chưa tìm thấy fpcalc (Chromaprint) trên máy. Cài libchromaprint-tools hoặc dùng bản Docker/Windows đã đóng gói sẵn.</span></div>' : ''}
+        <dl class="kv-grid">
+          <div class="kv"><dt>Chỉ mục thư viện</dt><dd>${rec ? `${rec.indexed_count || 0} bài${recIndex.running ? ` · đang lập chỉ mục ${recIndex.processed || 0}/${recIndex.total || 0}` : ''}` : 'Đang tải…'}</dd></div>
+          <div class="kv"><dt>Lần lập chỉ mục gần nhất</dt><dd>${esc(fmtDateTime(rec && rec.last_indexed_at))}</dd></div>
+          <div class="kv"><dt>AcoustID</dt><dd>${rec && rec.online_configured ? `Đã cấu hình${rec.client_key_source === 'env' ? ' (biến môi trường)' : ''}${rec.client_key_hint ? ` · …${esc(rec.client_key_hint)}` : ''}` : 'Chưa cấu hình'}</dd></div>
+        </dl>
+        ${recIndex.error ? `<div class="notice danger"><span>${esc(recIndex.error)}</span></div>` : ''}
+        ${recMsg ? `<div class="notice ${recMsg.tone || 'info'}"><span>${esc(recMsg.text || recMsg)}</span></div>` : ''}
+        <div class="row">
+          <button type="button" class="wt-button" data-action="recognition-index" ${!rec || !rec.fpcalc_available || recIndex.running ? 'disabled' : ''}>
+            ${recIndex.running ? '<span class="wt-spinner" aria-hidden="true"></span>Đang lập chỉ mục…' : (rec && rec.indexed_count ? 'Cập nhật chỉ mục' : 'Lập chỉ mục thư viện')}
+          </button>
+          <button type="button" class="wt-button wt-small" data-action="refresh-recognition">Làm mới trạng thái</button>
+        </div>
+        <div class="stack-sm">
+          <label class="field"><span>AcoustID client key (tùy chọn)</span>
+            <input id="settings-acoustid-key" type="text" value="${esc(state.recognitionKeyDraft || '')}" placeholder="${rec && rec.online_configured ? (rec.client_key_source === 'env' ? 'Đang dùng ACOUSTID_CLIENT_KEY từ môi trường' : 'Đã lưu — nhập key mới để thay') : 'Dán client key từ acoustid.org/new-application'}" autocomplete="off" spellcheck="false">
+            <span class="field-help">Tạo client key miễn phí tại <a href="https://acoustid.org/new-application" target="_blank" rel="noopener">acoustid.org/new-application</a>. Cũng có thể đặt biến môi trường <span class="mono">ACOUSTID_CLIENT_KEY</span>.</span>
+          </label>
+          <div class="row">
+            <button type="button" class="wt-button wt-small wt-primary" data-action="save-acoustid">Lưu key</button>
+            <button type="button" class="wt-button wt-small" data-action="clear-acoustid" ${rec && rec.client_key_saved ? '' : 'disabled'}>Xóa key đã lưu</button>
+          </div>
         </div>
       </section>
 
@@ -1385,6 +1464,10 @@ function openTrack(path) {
   state.metadataData = null;
   state.metadataDraft = null;
   state.metadataError = null;
+  state.metadataCandidates = null;
+  state.metadataRecognizing = false;
+  state.metadataRecognitionError = null;
+  state.metadataRecognitionMeta = null;
   const shell = $('#app-shell');
   if (shell) shell.classList.add('drawer-open');
   $('#track-drawer').hidden = false;
@@ -1426,6 +1509,10 @@ function closeDrawer() {
   state.metadataData = null;
   state.metadataDraft = null;
   state.metadataError = null;
+  state.metadataCandidates = null;
+  state.metadataRecognizing = false;
+  state.metadataRecognitionError = null;
+  state.metadataRecognitionMeta = null;
   const shell = $('#app-shell');
   if (shell) shell.classList.remove('drawer-open');
   if (restoreFocus && state.lastFocusEl && document.contains(state.lastFocusEl)) {
@@ -1532,6 +1619,93 @@ function renderDrawer() {
   renderDrawerBody();
 }
 
+function renderRecognitionResults() {
+  if (state.metadataRecognizing) {
+    return `<div class="recognition-loading"><span class="wt-spinner" aria-hidden="true"></span><span class="wt-meta">Đang trích vân tay và so khớp âm thanh…</span></div>`;
+  }
+  if (state.metadataRecognitionError) {
+    return `<div class="notice danger"><span>${esc(state.metadataRecognitionError)}</span></div>`;
+  }
+  const candidates = state.metadataCandidates;
+  if (candidates === null) return '';
+  const meta = state.metadataRecognitionMeta || {};
+  const online = meta.online_status || {};
+  const index = meta.index || {};
+  let html = '';
+  if (online.error) html += `<div class="notice warn"><span>AcoustID: ${esc(online.error)}</span></div>`;
+  if (!candidates.length) {
+    const hints = [];
+    if (!online.configured) hints.push('chưa cấu hình AcoustID client key');
+    if (!(index.indexed_count > 0)) hints.push('thư viện chưa được lập chỉ mục');
+    const hint = hints.length ? ` Gợi ý: ${hints.join('; ')}.` : '';
+    return html + `<div class="notice info"><span>Không tìm thấy bài hát khớp.${esc(hint)}</span></div>`;
+  }
+  html += `<div class="recognition-results">${candidates.map((candidate, index) => {
+    const sub = [candidate.artist, candidate.album, candidate.year].filter(Boolean).join(' · ') || 'Không có thông tin';
+    const source = candidate.source === 'acoustid' ? 'AcoustID' : 'Thư viện';
+    const origin = candidate.source === 'acoustid' ? 'AcoustID' : (candidate.filepath || '');
+    return `<div class="recognition-candidate">
+      <div class="row-between">
+        <div><strong>${esc(candidate.title || 'Không rõ tên')}</strong><div class="wt-meta">${esc(sub)}</div></div>
+        <span class="badge tone-${candidate.source === 'acoustid' ? 'info' : 'ok'}">${source} · ${Math.round(Number(candidate.match_pct) || 0)}%</span>
+      </div>
+      <div class="row-between">
+        <span class="wt-meta">${esc(origin)}</span>
+        <button type="button" class="wt-button wt-small wt-primary" data-action="apply-recognition" data-index="${index}">Điền vào form</button>
+      </div>
+    </div>`;
+  }).join('')}</div>`;
+  if (online.skipped === 'local_match') {
+    html += '<p class="wt-meta">Đã khớp mạnh trong thư viện; bỏ qua tra cứu AcoustID.</p>';
+  }
+  return html;
+}
+
+function applyRecognitionCandidate(index) {
+  const candidate = (state.metadataCandidates || [])[Number(index)];
+  if (!candidate || !state.metadataDraft) return;
+  for (const field of ['title', 'artist', 'albumartist', 'album', 'track', 'disc', 'year', 'genre', 'composer']) {
+    if (candidate[field]) state.metadataDraft[field] = String(candidate[field]);
+  }
+  if (!state.metadataDraft.albumartist && candidate.artist) state.metadataDraft.albumartist = candidate.artist;
+  renderDrawerBody();
+  toast('Đã điền metadata từ kết quả nhận diện — kiểm tra rồi bấm Lưu metadata.', 'ok');
+}
+
+async function recognizeTrack() {
+  const path = state.trackPath;
+  if (!path || state.metadataRecognizing) return;
+  const form = $('#metadata-form');
+  if (form && state.metadataDraft) {
+    $$('[data-meta-field]', form).forEach((input) => {
+      state.metadataDraft[input.dataset.metaField] = input.value;
+    });
+  }
+  state.metadataRecognizing = true;
+  state.metadataRecognitionError = null;
+  state.metadataCandidates = null;
+  state.metadataRecognitionMeta = null;
+  renderDrawerBody();
+  try {
+    const res = await api('/api/recognize', { method: 'POST', body: { filepath: path, online: true } });
+    if (state.trackPath !== path) return;
+    state.metadataCandidates = res.candidates || [];
+    state.metadataRecognitionMeta = res;
+    if (res.index) {
+      state.recognition = res.index;
+      scheduleRecognitionPoll();
+    }
+    if (!state.metadataCandidates.length) toast('Chưa tìm thấy bài hát khớp.', 'info');
+  } catch (e) {
+    if (state.trackPath === path) state.metadataRecognitionError = e.message;
+  } finally {
+    if (state.trackPath === path) {
+      state.metadataRecognizing = false;
+      renderDrawerBody();
+    }
+  }
+}
+
 function renderMetadataEditor(container) {
   const cancel = '<button type="button" class="wt-button wt-small" data-action="cancel-metadata">Huỷ</button>';
   if (state.metadataLoading) {
@@ -1573,6 +1747,18 @@ function renderMetadataEditor(container) {
           <p class="wt-meta">Đọc trực tiếp từ tệp. Để trống để xoá tag.</p>
         </div>
         ${cancel}
+      </div>
+      <div class="recognize-box">
+        <div class="row-between">
+          <div>
+            <strong>Nhận diện từ âm thanh</strong>
+            <p class="wt-meta">Dùng vân tay Chromaprint để tìm bài hát khi metadata trống${state.recognition && state.recognition.online_configured ? ' (có tra AcoustID)' : ''}.</p>
+          </div>
+          <button type="button" class="wt-button wt-small" data-action="recognize-track" ${state.metadataRecognizing ? 'disabled' : ''}>
+            ${state.metadataRecognizing ? '<span class="wt-spinner" aria-hidden="true"></span>Đang nhận diện…' : 'Nhận diện bài hát'}
+          </button>
+        </div>
+        ${renderRecognitionResults()}
       </div>
       <label class="field"><span>Tên bài hát</span>
         <input id="meta-title" data-meta-field="title" type="text" value="${value('title')}" placeholder="${esc(titlePlaceholder)}" ${disabled ? 'disabled' : ''}>
@@ -1629,6 +1815,10 @@ async function openMetadataEditor() {
   state.metadataError = null;
   state.metadataData = null;
   state.metadataDraft = null;
+  state.metadataCandidates = null;
+  state.metadataRecognizing = false;
+  state.metadataRecognitionError = null;
+  state.metadataRecognitionMeta = null;
   if (state.drawerTab !== 'overview') state.drawerTab = 'overview';
   renderDrawerBody();
   try {
@@ -1669,6 +1859,9 @@ async function saveMetadataEditor() {
     state.metadataEditing = false;
     state.metadataDraft = null;
     state.metadataData = res.metadata || null;
+    state.metadataCandidates = null;
+    state.metadataRecognitionError = null;
+    state.metadataRecognitionMeta = null;
     await refreshLibrary(true);
     if (state.view === 'quality') renderQualityView();
     else if (state.view === 'library') render();
@@ -1946,12 +2139,67 @@ async function runAction(action, el, event) {
         state.metadataData = null;
         state.metadataDraft = null;
         state.metadataError = null;
+        state.metadataCandidates = null;
+        state.metadataRecognizing = false;
+        state.metadataRecognitionError = null;
+        state.metadataRecognitionMeta = null;
       }
       renderDrawerBody();
       return;
     case 'edit-metadata':
       await openMetadataEditor();
       return;
+    case 'recognize-track':
+      await recognizeTrack();
+      return;
+    case 'apply-recognition':
+      applyRecognitionCandidate(el.dataset.index);
+      return;
+    case 'recognition-index': {
+      try {
+        state.recognition = await api('/api/recognize/index', { method: 'POST', body: { force: false } });
+        state.recognitionMessage = { tone: 'info', text: 'Đã bắt đầu lập chỉ mục thư viện trong nền.' };
+        scheduleRecognitionPoll();
+        toast('Đang lập chỉ mục thư viện…', 'info');
+        if (state.view === 'settings') render();
+        if (state.trackPath && state.metadataEditing) renderDrawerBody();
+      } catch (e) { toast(e.message, 'danger'); }
+      return;
+    }
+    case 'refresh-recognition': {
+      await loadRecognitionStatus();
+      state.recognitionMessage = null;
+      if (state.view === 'settings') render();
+      toast('Đã cập nhật trạng thái nhận diện.', 'ok');
+      return;
+    }
+    case 'save-acoustid': {
+      const input = $('#settings-acoustid-key');
+      const key = (input ? input.value : (state.recognitionKeyDraft || '')).trim();
+      if (!key) {
+        toast('Nhập AcoustID client key trước khi lưu.', 'warn');
+        return;
+      }
+      try {
+        state.recognition = await api('/api/recognize/config', { method: 'POST', body: { client_key: key } });
+        state.recognitionKeyDraft = '';
+        state.recognitionMessage = { tone: 'success', text: 'Đã lưu AcoustID client key.' };
+        toast('Đã lưu AcoustID client key.', 'ok');
+        if (state.view === 'settings') render();
+      } catch (e) { toast(e.message, 'danger'); }
+      return;
+    }
+    case 'clear-acoustid': {
+      if (!confirm('Xóa AcoustID client key đã lưu?')) return;
+      try {
+        state.recognition = await api('/api/recognize/config', { method: 'DELETE' });
+        state.recognitionKeyDraft = '';
+        state.recognitionMessage = { tone: 'info', text: 'Đã xóa AcoustID client key.' };
+        toast('Đã xóa AcoustID client key.', 'info');
+        if (state.view === 'settings') render();
+      } catch (e) { toast(e.message, 'danger'); }
+      return;
+    }
     case 'cancel-metadata':
       state.metadataEditing = false;
       state.metadataLoading = false;
@@ -1959,6 +2207,10 @@ async function runAction(action, el, event) {
       state.metadataData = null;
       state.metadataDraft = null;
       state.metadataError = null;
+      state.metadataCandidates = null;
+      state.metadataRecognizing = false;
+      state.metadataRecognitionError = null;
+      state.metadataRecognitionMeta = null;
       renderDrawerBody();
       return;
     case 'analyze-track': {
@@ -2297,6 +2549,8 @@ function bindEvents() {
       ensureSettingsDraft().username = value;
     } else if (id === 'settings-password') {
       state.settingsPassword = value;
+    } else if (id === 'settings-acoustid-key') {
+      state.recognitionKeyDraft = value;
     } else if (state.metadataDraft && event.target.dataset.metaField) {
       state.metadataDraft[event.target.dataset.metaField] = value;
     }
@@ -2358,7 +2612,7 @@ async function init() {
   bindEvents();
   updateThemeLabel();
   try {
-    await Promise.all([loadStatus(), loadLibrary(false)]);
+    await Promise.all([loadStatus(), loadLibrary(false), loadRecognitionStatus()]);
   } catch (e) {
     renderFatal(e);
     return;

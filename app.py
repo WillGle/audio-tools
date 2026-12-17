@@ -30,6 +30,11 @@ from core.navidrome import (
 )
 from core.navidrome_config import public_config, read_config, resolve_config, write_config
 from core.paths import cache_directory, resource_root, vault_path
+from core.recognizer import (
+    RecognitionService,
+    delete_recognition_config,
+    write_recognition_config,
+)
 from core.tagger import (
     apply_audiophile_tags,
     revert_audiophile_tags,
@@ -48,6 +53,7 @@ from core.audio_scoring.api import scoring_router
 from core.audio_scoring.service import AnalysisService
 
 scoring_service = AnalysisService(ROOT_DIR, CACHE_DIR / 'audio_scoring.sqlite')
+recognizer = RecognitionService(ROOT_DIR, CACHE_DIR)
 
 app = FastAPI(
     title='Audio Tools for Navidrome',
@@ -460,6 +466,10 @@ def apply_metadata_organization(req: OrganizeApplyRequest):
         moved = [(item['original_path'], item['dest_path']) for item in ready
                  if not (root / item['original_path']).exists() and (root / item['dest_path']).is_file()]
         remap_analysis_results(moved)
+        try:
+            recognizer.remap_moved(moved)
+        except Exception:
+            pass
         _organize_plan_file.unlink(missing_ok=True)
         return finish_library_change(result, result.get('success_count', 0))
 
@@ -487,6 +497,10 @@ def undo_metadata_organization():
             except (KeyError, ValueError, OSError):
                 continue
         remap_analysis_results(moved)
+        try:
+            recognizer.remap_moved(moved)
+        except Exception:
+            pass
         _organize_plan_file.unlink(missing_ok=True)
         return finish_library_change(result, result.get('restored_count', 0))
 
@@ -578,6 +592,19 @@ class CompareFingerprintRequest(BaseModel):
     file2: str
 
 
+class RecognizeRequest(BaseModel):
+    filepath: str
+    online: bool = True
+
+
+class RecognitionIndexRequest(BaseModel):
+    force: bool = False
+
+
+class RecognitionConfigRequest(BaseModel):
+    client_key: str = ''
+
+
 def _apply_quality_classification_tag(path, result):
     quality = result.get('quality') or {}
     audit = {
@@ -617,9 +644,14 @@ def update_metadata(req: MetadataUpdateRequest):
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+    rel = str(p.relative_to(ROOT_DIR.resolve()))
     try:
-        scoring_service.refresh_file_stat(str(p.relative_to(ROOT_DIR.resolve())))
+        scoring_service.refresh_file_stat(rel)
     except (ValueError, OSError):
+        pass
+    try:
+        recognizer.sync_after_metadata_edit(rel)
+    except Exception:
         pass
     return finish_library_change({'success': True, 'message': 'Đã lưu metadata.', 'metadata': metadata},
                                  True, req.navidrome_config, defer_scan=req.defer_scan)
@@ -712,6 +744,47 @@ def fingerprint_info(filepath: str):
             'duration': fp.get('duration', 0.0),
             'sample_count': fp.get('sample_count', 0),
             'error': fp.get('error')}
+
+
+@app.get('/api/recognize/status')
+def recognition_status():
+    return recognizer.status()
+
+
+@app.post('/api/recognize/index')
+def recognition_index(payload: Optional[RecognitionIndexRequest] = None):
+    return recognizer.start_index(force=payload.force if payload else False)
+
+
+@app.post('/api/recognize/config')
+def recognition_config(req: RecognitionConfigRequest):
+    try:
+        write_recognition_config(CACHE_DIR, req.client_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return recognizer.status()
+
+
+@app.delete('/api/recognize/config')
+def recognition_config_delete():
+    delete_recognition_config(CACHE_DIR)
+    return recognizer.status()
+
+
+@app.post('/api/recognize')
+def recognize_song(req: RecognizeRequest):
+    p = audio_path(req.filepath)
+    rel = str(p.relative_to(ROOT_DIR.resolve()))
+    try:
+        return recognizer.recognize(rel, online=req.online)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f'Lỗi nhận diện bài hát: {exc}')
 
 
 @app.post('/api/fingerprint/compare')

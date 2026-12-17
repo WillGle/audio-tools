@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
+
 def get_fpcalc_path() -> Optional[str]:
     """Tìm đường dẫn thực thi của công cụ fpcalc (Chromaprint)."""
     p = shutil.which('fpcalc')
@@ -20,11 +21,8 @@ def get_fpcalc_path() -> Optional[str]:
             return cand
     return None
 
-def get_audio_fingerprint(filepath: str) -> Dict[str, Any]:
-    """
-    Trích xuất dấu vân tay âm học (Acoustic Fingerprint) bằng Chromaprint/fpcalc.
-    Cho phép nhận diện bài hát độc lập hoàn toàn với metadata hoặc tên file.
-    """
+
+def _run_fpcalc(filepath: str, raw: bool) -> Dict[str, Any]:
     p = Path(filepath)
     if not p.is_file():
         return {'error': f'Tệp không tồn tại: {filepath}'}
@@ -33,23 +31,55 @@ def get_audio_fingerprint(filepath: str) -> Dict[str, Any]:
     if not fpcalc_bin:
         return {'error': 'Không tìm thấy tiện ích fpcalc trên hệ thống'}
 
-    cmd = [fpcalc_bin, '-json', '-raw', str(p)]
+    cmd = [fpcalc_bin, '-json']
+    if raw:
+        cmd.append('-raw')
+    cmd.append(str(p))
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                             creationflags=flags)
         if res.returncode != 0:
             return {'error': f'fpcalc lỗi: {res.stderr.strip()}'}
         data = json.loads(res.stdout)
-        fp_val = data.get('fingerprint', [])
-        raw_ints = fp_val if isinstance(fp_val, list) else []
+        duration = float(data['duration']) if data.get('duration') is not None else None
+        fingerprint = data.get('fingerprint')
+        return {'duration': duration, 'fingerprint': fingerprint, 'data': data}
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return {'error': f'Lỗi trích xuất fingerprint: {exc}'}
 
-        return {
-            'duration': float(data['duration']) if data.get('duration') is not None else None,
-            'raw_ints': raw_ints,
-            'is_available': bool(raw_ints),
-            'sample_count': len(raw_ints)
-        }
-    except Exception as e:
-        return {'error': f'Lỗi trích xuất fingerprint: {str(e)}'}
+
+def get_audio_fingerprint(filepath: str) -> Dict[str, Any]:
+    """
+    Trích xuất dấu vân tay âm học (Acoustic Fingerprint) bằng Chromaprint/fpcalc.
+    Cho phép nhận diện bài hát độc lập hoàn toàn với metadata hoặc tên file.
+    """
+    result = _run_fpcalc(filepath, raw=True)
+    if result.get('error'):
+        return {'error': result['error']}
+    fp_val = result.get('fingerprint', [])
+    raw_ints = fp_val if isinstance(fp_val, list) else []
+    return {
+        'duration': result.get('duration'),
+        'raw_ints': raw_ints,
+        'is_available': bool(raw_ints),
+        'sample_count': len(raw_ints),
+    }
+
+
+def get_compact_fingerprint(filepath: str) -> Dict[str, Any]:
+    """Trả về fingerprint dạng chuỗi nén của fpcalc để tra AcoustID."""
+    result = _run_fpcalc(filepath, raw=False)
+    if result.get('error'):
+        return {'error': result['error']}
+    fingerprint = result.get('fingerprint')
+    text = fingerprint if isinstance(fingerprint, str) else ''
+    return {
+        'duration': result.get('duration'),
+        'fingerprint': text,
+        'is_available': bool(text),
+    }
+
 
 def compare_fingerprints(fp1_raw: List[int], fp2_raw: List[int], max_shift: int = 15) -> float:
     """
@@ -80,6 +110,7 @@ def compare_fingerprints(fp1_raw: List[int], fp2_raw: List[int], max_shift: int 
             best_match = match_pct
 
     return round(max(0.0, min(100.0, best_match)), 1)
+
 
 def compare_audio_files(path1: str, path2: str) -> float:
     """So sánh trực tiếp 2 tệp âm thanh xem có phải là bản ghi âm trùng lặp không."""
