@@ -1,4 +1,5 @@
 .git
+.github
 .gitignore
 .venv
 cache
@@ -6,6 +7,10 @@ __pycache__
 .pytest_cache
 tests
 docs
+packaging
+scripts
+build
+dist
 organize_plan.json
 *.md
 *.pyc

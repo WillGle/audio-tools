@@ -1,7 +1,10 @@
-# Homelab stack: Audio Tools + Navidrome dùng chung thư mục nhạc.
-# Đổi MUSIC_DIR sang đường dẫn thư viện nhạc thật trên máy host.
+# Homelab stack: Audio Tools + Navidrome sharing one music directory.
+# Set MUSIC_DIR to the real music library path on the host.
+# Use `docker compose pull` to use the published GHCR image, or
+# `MUSIC_DIR=/srv/music docker compose up -d --build` to build locally.
 services:
   audio-tools:
+    image: ${AUDIO_TOOLS_IMAGE:-ghcr.io/willgle/audio-tools:latest}
     build: .
     container_name: audio-tools
     restart: unless-stopped
@@ -10,17 +13,18 @@ services:
       AUDIO_TOOLS_CACHE_DIR: /cache
       HOST: 0.0.0.0
       PORT: 5050
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
     volumes:
       - ${MUSIC_DIR:-./music}:/music
       - audio-tools-cache:/cache
     ports:
-      - "5050:5050"
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-5050}:5050"
     depends_on:
       - navidrome
 
-  # Có thể bỏ service này (và bỏ depends_on ở trên) nếu bạn đã chạy Navidrome riêng.
-  # Nếu chạy riêng, trỏ URL Navidrome trong Cài đặt tới máy chủ đó và mount
-  # cùng một thư mục nhạc (có thể khác đường dẫn mount giữa hai container).
+  # Remove this service and the depends_on entry above if Navidrome runs elsewhere.
+  # Mount the same music directory; the mount path may differ between services.
   navidrome:
     image: deluan/navidrome:latest
     container_name: navidrome
