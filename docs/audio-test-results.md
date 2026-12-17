@@ -116,6 +116,9 @@ The new UI was checked in headless Chromium with Playwright at desktop and mobil
 - library song-list smoke in a temporary vault at 1440 px and 390 px:
   - segmented switch showed **Album / Bài hát / Bài trùng**; **Bài hát** listed all 4 files with headers `Nghệ sĩ`, `Album`, `Bài hát`, `Định dạng`, `Chất lượng`, `Thêm`
   - **A → Z** ordered Alpha Artist → Beta Artist → Unknown Artist; **Z → A** reversed it; **Mới thêm** ordered newest mtime first and displayed dates; search filtered the list; clicking a row opened that track in the sidebar; zero horizontal overflow at 390 px and zero console or page errors
+- lazy-loading smoke in a temporary 225-file vault at 1440 px and 390 px:
+  - Quality table rendered 100 rows initially and auto-loaded on scroll to 200; album grid rendered 60 of 75 cards and auto-loaded to 75; unassigned list rendered 12 of 15 and auto-loaded to 15; song list rendered 200 of 225 and auto-loaded to 225; organizer preview rendered 80 rows and auto-loaded to 160 on scroll; duplicate-name tab rendered 30 of 35 groups and auto-loaded to 35
+  - cover images reported `loading="lazy"` and `decoding="async"`; zero horizontal overflow at 390 px for the song list and zero console or page errors
 - latest recognition flow with real Chromaprint (`fpcalc` 1.6.0) in a temporary vault: startup auto-indexed the tagged library track; all four Settings toggles were checked by default; Settings rendered as two top-aligned columns on desktop with zero horizontal overflow at 390 px; the metadata editor auto-recognized an untagged copy at 100%; Organize per-row **Nhận diện Chromaprint** → **Điền metadata** and bulk **Nhận diện thiếu metadata** both applied metadata (2/2) and rebuilt the plan; zero console or page errors
 - an earlier recognition flow (index → metadata editor **Nhận diện bài hát** → **Điền vào form** → save) was also verified end-to-end with real Chromaprint in the Docker image at 1440 px and 390 px
 

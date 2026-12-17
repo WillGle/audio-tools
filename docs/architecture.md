@@ -70,7 +70,7 @@ At startup, the FastAPI lifespan calls `recognizer.auto_index_if_enabled()`. Wit
 | `static/index.html` | Minimal app shell: top bar navigation, main view container, track drawer, toast stack. |
 | `static/tokens.css` | UI3 foundation layer: semantic light/dark color tokens, spacing, type scale, radii, layout tokens, elevation. |
 | `static/style.css` | Product components. Uses only tokens from `tokens.css`; no hard-coded colors. |
-| `static/app.js` | Vanilla JavaScript state, rendering, event delegation, job polling, drawer, organizer preview/edit, settings. |
+| `static/app.js` | Vanilla JavaScript state, rendering, chunked list rendering with IntersectionObserver lazy-more sentinels, event delegation, job polling, drawer, organizer preview/edit/conflict cleanup, settings. |
 | `static/favicon.svg` | App icon. |
 
 ## Frontend state and navigation
@@ -123,7 +123,7 @@ The vault itself stores `.metadata_organize_rollback.json` for organizer undo an
 
 ## Main API groups
 
-- Library: `GET /api/library`, `POST /api/library/refresh`, `GET /api/track?filepath=...`, `POST /api/files/rename` (safe same-folder rename), `GET /api/metadata?filepath=...`, `POST /api/metadata` (edit title/artist/album artist/album/track/disc/year/genre/composer), `GET /api/cover?filepath=...`, `GET /api/spectrogram`, `GET /api/stream` (direct for MP3/FLAC/WAV/OGG/Opus and AAC M4A, FFmpeg-transcoded WAV for ALAC M4A, DSD, AIFF, WMA, APE, and other unsupported codecs).
+- Library: `GET /api/library`, `POST /api/library/refresh`, `GET /api/track?filepath=...`, `POST /api/files/rename` (safe same-folder rename), `GET /api/metadata?filepath=...`, `POST /api/metadata` (edit title/artist/album artist/album/track/disc/year/genre/composer), `GET /api/cover?filepath=...` (private 5-minute cache header), `GET /api/spectrogram` (private 1-hour cache header for generated PNGs), `GET /api/stream` (direct for MP3/FLAC/WAV/OGG/Opus and AAC M4A, FFmpeg-transcoded WAV for ALAC M4A, DSD, AIFF, WMA, APE, and other unsupported codecs).
 - Status: `GET /api/health`, `GET /api/status`.
 - Scoring: `/api/scoring/config`, `/api/scoring/analyze`, `/api/scoring/jobs` and job subroutes including `results`, `cancel`, `resume`, and `export`.
 - Organizer: `POST /api/organize/preview`, `/edit`, `/apply`, `/rollback`, `/conflicts` (quality comparison), `/quality-check` (BALANCED job for conflict files), `/conflicts/resolve` (archive weaker duplicates and rebuild plan).
