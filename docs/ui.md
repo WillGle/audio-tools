@@ -12,6 +12,7 @@ The UI follows Figma UI3 design-language constraints using local tokens. It does
 - one blue action accent for primary actions and focus; status colors are reserved for state
 - semantic status tints for success, warning, danger, info, and neutral states
 - type scale: `--text-xs` 12, `--text-sm` 14, `--text-base` 16, `--text-md` 18, `--text-lg` 20, `--text-2xl` 24, `--text-xl` 29, `--text-3xl` 32, `--text-4xl` 40
+- Vietnamese-friendly font stacks: `--font-sans` prefers Segoe UI / system UI / Noto Sans / DejaVu Sans; `--font-mono` prefers Cascadia Mono / Consolas / DejaVu Sans Mono / Noto Sans Mono. User-facing Vietnamese text and organizer path boxes use the sans stack rather than monospace so diacritics are not split across fallback fonts.
 - line heights: 1.3 tight, 1.5 normal, 1.75 relaxed
 - spacing scale: 1, 2, 3, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 60, 96 px tokens
 - radius scale: 4, 6, 8, 12, 16 px
@@ -36,7 +37,7 @@ A single compact top bar replaces the previous sidebar:
 - Primary navigation has two main workspaces: **Kiểm tra** (default) and **Sắp xếp**.
 - Right utilities: **Thư viện** link, Settings icon, theme icon, and Navidrome connection status pill.
 - **Thư viện** opens the album library and duplicate panel. It is a secondary workspace, not a third primary tab.
-- **Cài đặt** is an icon button opening vault info, Navidrome settings, smart playlists, and tag rollback.
+- **Cài đặt** is an icon button opening vault info, song recognition config/index, Navidrome settings, smart playlists, and tag rollback. The recognition card shows `fpcalc` availability, indexed library count/progress, last index time, AcoustID configuration, a background **Lập chỉ mục thư viện** action, and the optional AcoustID client key field.
 - On small screens the top bar wraps into two rows: brand and utility icons on row 1, and a two-column segmented primary nav on row 2. Theme and status text collapse to icon/dot forms with accessible labels.
 
 The page placement is optimized for checking files and organizing albums:
@@ -74,7 +75,7 @@ The track panel is a non-modal right-side panel opened from quality table rows, 
 - secondary actions: write quality tag, measure and write ReplayGain
 - separate quiet destructive section: restore original tag
 - tabs:
-  - **Tổng quan**: compact verdict summary and file metadata, plus **Sửa metadata** to load embedded tags directly from the file and edit title, artist, album artist, album, track/disc numbers, year, genre, and composer. Missing title shows a filename-based placeholder suggestion; a collapsible **Tag gốc trong tệp** viewer lists raw tags; unsupported/corrupt formats fall back to read-only raw metadata.
+  - **Tổng quan**: compact verdict summary and file metadata, plus **Sửa metadata** to load embedded tags directly from the file and edit title, artist, album artist, album, track/disc numbers, year, genre, and composer. Missing title shows a filename-based placeholder suggestion; a collapsible **Tag gốc trong tệp** viewer lists raw tags; unsupported/corrupt formats fall back to read-only raw metadata. The metadata editor also has **Nhận diện bài hát** (Chromaprint fingerprint match against the local index and optional AcoustID lookup); matching candidates show source, match percentage, title/artist/album/year and an **Điền vào form** button that fills the editable fields for review before saving.
   - **Chất lượng**: verdict evidence, score, coverage, confidences, measured parameters, warnings, rule-by-rule status, and a collapsed technical block (LUFS, true peak, LRA, DR, crest factor, bit usage)
   - **Phổ tần**: spectrogram thumbnail and an **Mở popup** button; clicking the image or button opens a centered popup dialog with zoom toggle, Escape-to-close, backdrop-to-close, focus return, and body scroll lock
 
@@ -87,7 +88,7 @@ The panel stays open when switching workspaces or opening albums. On viewports a
 - Empty, loading, error, and success states explain what happened and offer a next action where possible.
 - Toasts appear in the bottom-right with a close button and auto-dismiss.
 - Destructive actions ask for confirmation and are separated or styled quietly.
-- Active jobs poll once per second; completed jobs stop polling and show export links.
+- Active jobs poll once per second; recognition index progress polls every 1.5 seconds while running, and completed jobs stop polling and show export links.
 - Sorting and filtering keep input focus by updating only the table or list container where practical.
 
 ## Accessibility

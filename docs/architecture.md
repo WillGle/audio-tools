@@ -17,7 +17,9 @@ app.py (FastAPI)
   ├── core/duplicate_review.py duplicate decisions and archive/restore journal
   ├── core/navidrome.py      Subsonic API client and smart playlists
   ├── core/audiophile_engine.py ReplayGain, gapless, DSD, album diagnostics
-  └── core/fingerprint.py    Chromaprint wrapper
+  ├── core/fingerprint.py    Chromaprint wrapper
+  ├── core/recognizer.py     local fingerprint index and AcoustID lookup
+  └── core/metadata.py       read/edit embedded metadata tags
         │
         ▼
 Shared music directory (HIRES_VAULT_DIR) and cache directory (AUDIO_TOOLS_CACHE_DIR)
@@ -39,7 +41,8 @@ Shared music directory (HIRES_VAULT_DIR) and cache directory (AUDIO_TOOLS_CACHE_
 | `core/navidrome.py` | Subsonic ping, startScan, scan status, smart playlist files. |
 | `core/navidrome_config.py` | Server-side Navidrome settings stored with mode `0600`. |
 | `core/audiophile_engine.py` | Optional advanced diagnostics: DSD noise check, ReplayGain measurement, gapless check, full audit, album audit. |
-| `core/fingerprint.py` | `fpcalc` wrapper and fingerprint comparison. |
+| `core/fingerprint.py` | `fpcalc` wrapper (raw and compact fingerprint output) and fingerprint comparison. |
+| `core/recognizer.py` | Background local fingerprint index, candidate matching, metadata suggestion fields, optional AcoustID lookup, recognition config persistence, index remapping after moves. |
 | `core/paths.py` | Resource root (including PyInstaller `_MEIPASS`), cache directory resolver, and path containment guard. |
 
 ## Packaging and launcher
@@ -88,6 +91,8 @@ All persistent state is under `AUDIO_TOOLS_CACHE_DIR`:
 | `duplicate_review.sqlite` | Duplicate review decisions and archive/restore journal. |
 | `scan_cache-<hash>.sqlite` | Incremental duplicate scan cache per vault. |
 | `navidrome.json` | Server-side Navidrome URL, username, password. Mode `0600`. |
+| `recognition.json` | Optional AcoustID client key saved from Settings. Mode `0600`. |
+| `fingerprints.sqlite` | `fingerprints` (relative path, file stat, duration, raw Chromaprint ints) and `index_meta` (last index totals/timestamp) for local song recognition. |
 | `metadata_organize_plan.json` | Current preview plan waiting for apply. |
 | `spectrograms/` | Cached spectrogram PNG files. |
 
@@ -116,6 +121,7 @@ The vault itself stores `.metadata_organize_rollback.json` for organizer undo an
 - Organizer: `POST /api/organize/preview`, `/edit`, `/apply`, `/rollback`.
 - Duplicates: `GET /api/duplicates`, `POST /api/duplicates/archive-byte-dupes`, `/rollback`, `/decision`.
 - Tags and diagnostics: `POST /api/tag/apply`, `/batch`, `/revert`, `/rollback-all`; `POST /api/audiophile/audit`, `/audit-album`; `GET /api/fingerprint/info`; `POST /api/fingerprint/compare`.
+- Song recognition: `POST /api/recognize` (`filepath`, `online`), `GET /api/recognize/status`, `POST /api/recognize/index` (`force`), `GET/POST/DELETE /api/recognize/config` (AcoustID client key). Local matching uses the `fingerprints.sqlite` index built from currently tagged library files; online lookup sends only fingerprint and duration to AcoustID when configured and no strong local match exists. Recognition resolves file paths through `vault_path` containment.
 - Navidrome: `GET/POST/DELETE /api/navidrome/config`, `POST /api/navidrome/test`, `/scan`, `/scan-status`, `GET /api/navidrome/smart-playlists`, `POST /api/navidrome/smart-playlists/install`.
 
 `POST /api/analyze` is kept as a small compatibility endpoint that runs a BALANCED analysis and returns the result and quality verdict.

@@ -11,6 +11,7 @@ Audio Tools runs as one service beside Navidrome or another Subsonic-compatible 
 | `HOST` | `127.0.0.1` | Set `0.0.0.0` in containers for LAN access. |
 | `PORT` | `5050` | HTTP port. |
 | `PUID` / `PGID` | `1000` / `1000` | Docker only. UID/GID used for files written into the mounted music directory. |
+| `ACOUSTID_CLIENT_KEY` | unset | Optional. AcoustID application key for online song identification. Can also be saved in Settings (stored in the cache directory with mode `0600`). |
 
 Run one app worker. SQLite files and the in-memory semaphore assume a single process. Do not scale this app to multiple replicas sharing the cache directory.
 
@@ -190,6 +191,15 @@ Outputs:
 
 The CI workflow builds the installer on `windows-latest`; see [ci.md](ci.md).
 
+## Song recognition (missing metadata)
+
+**Nhận diện bài hát** in the metadata editor uses Chromaprint fingerprints (`fpcalc`).
+
+- **Local catalog**: builds a background index of tagged tracks in the music library (`fingerprints.sqlite`, stored in the cache directory). When an untagged file matches an indexed recording, the candidate metadata can be loaded into the metadata editor and reviewed before saving. Start or refresh the index in **Cài đặt → Nhận diện bài hát**. Re-indexing is incremental; tagged files that are edited inside the app are updated immediately, and organizer moves remap index entries.
+- **Online AcoustID lookup (optional)**: register a free application key at `https://acoustid.org/new-application`, then paste it in **Cài đặt → Nhận diện bài hát → AcoustID client key** or set `ACOUSTID_CLIENT_KEY`. When configured, files without a strong local match send only their Chromaprint fingerprint and duration to AcoustID; audio files, filenames, and library paths are never uploaded. The environment variable takes precedence over a saved key.
+- **No key**: recognition remains fully offline and only matches tracks already indexed from the tagged library.
+- `fpcalc` is included in the Docker image and Windows installer. Source installs need `libchromaprint-tools` (Debian/Ubuntu) or the Chromaprint package for their distribution.
+
 ## systemd (source install)
 
 Example unit file: `deploy/audio-tools.service`.
@@ -287,6 +297,8 @@ The source app listens on `127.0.0.1` by default. The Windows launcher also bind
 For all deployment methods, back up the cache directory to keep:
 
 - `navidrome.json`
+- `recognition.json` (saved AcoustID client key, mode `0600`)
+- `fingerprints.sqlite` (local recognition index)
 - `tag_backups.sqlite` (needed for tag restore/rollback)
 - `duplicate_review.sqlite`
 - `audio_scoring.sqlite`

@@ -1,6 +1,6 @@
 # Detectors and dependencies
 
-Audio analysis runs locally. No audio, hash, or fingerprint is uploaded anywhere.
+Audio scoring and local song identification run locally. No audio, hash, or fingerprint is uploaded during quality scans. Song identification is local by default; only when the user configures an AcoustID client key (Settings or `ACOUSTID_CLIENT_KEY`) and no strong local match exists does the app send the Chromaprint fingerprint and duration to AcoustID — never the audio file or its path.
 
 ## Tools
 
@@ -9,7 +9,7 @@ Audio analysis runs locally. No audio, hash, or fingerprint is uploaded anywhere
 | `ffmpeg` / `ffprobe` | LGPL/GPL depending on build; invoked as separate executables, not linked | Probe stream info; decode native PCM for measurements and spectra; measure EBU R128; generate spectrogram images | Integrity decode errors and signal defects yes; loudness/DR no |
 | `flac` | CLI GPL; separate process | `flac --test --silent` verifies FLAC frames, CRC, and STREAMINFO MD5 | Integrity failures yes; missing MD5 is unverified, not failed |
 | `rsgain` >= 3.6 | Optional external CLI | ReplayGain 2.0 measurement when writing full tags; DSD files use FFmpeg measurements | Not part of scoring |
-| `fpcalc` (Chromaprint) | Optional external CLI; Debian/Ubuntu package `libchromaprint-tools` | Fingerprints and recording similarity comparison | Not part of scoring |
+| `fpcalc` (Chromaprint) | Optional external CLI; Debian/Ubuntu package `libchromaprint-tools`, bundled in Docker and Windows builds | Fingerprints and recording similarity comparison; local library recognition and optional AcoustID lookup | Not part of scoring |
 | `flaccheck` 0.1.2 | MIT; optional external CLI, not bundled | Extra experimental spectral/artifact evidence in DEEP mode | Never applied to score |
 
 The Docker image installs `ffmpeg`, `flac`, `libchromaprint-tools`, and `curl`. `rsgain` is optional and not installed in the default image; add it to `PATH` or the image if you need ReplayGain measurement.
