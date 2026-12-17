@@ -75,6 +75,10 @@ def scoring_router(service):
     def resume(job_id: str, retry_errors: bool = False):
         return {'job_id': guarded(service.recover, job_id, retry_errors)}
 
+    @router.get('/jobs/{job_id}/updates')
+    def updates(job_id: str, after_seq: int = Query(0, ge=0), limit: int = Query(500, ge=1, le=1000)):
+        return guarded(service.updates, job_id, after_seq, limit)
+
     @router.get('/jobs/{job_id}/results')
     def results(job_id: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
                 sort: Literal['sequence', 'filepath', 'score', 'coverage', 'warning'] = 'sequence',

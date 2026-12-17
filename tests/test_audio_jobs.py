@@ -45,12 +45,38 @@ def test_jobs_persist_export_and_cache_invalidate(audio_library, tmp_path):
             assert len(res.json()) == 2
             assert (await client.get(f'/api/scoring/jobs/{job}/export?format=csv')).text.startswith('filepath,')
             assert len((await client.get(f'/api/scoring/jobs/{job}/export?format=jsonl')).text.splitlines()) == 2
+            first = (await client.get(f'/api/scoring/jobs/{job}/updates?after_seq=0&limit=1')).json()
+            assert len(first) == 1 and first[0]['quality']['group']
+            assert 'spectral' not in first[0]
+            second = (await client.get(f"/api/scoring/jobs/{job}/updates?after_seq={first[0]['seq']}")).json()
+            assert len(second) == 1 and second[0]['seq'] > first[0]['seq']
+            assert (await client.get(f"/api/scoring/jobs/{job}/updates?after_seq={second[0]['seq']}")).json() == []
             assert (await client.post('/api/scoring/analyze', json={'filepath': '../escape.flac'})).status_code == 403
             assert (await client.post('/api/scoring/jobs', json={'folder': '../'})).status_code == 403
             assert (await client.post('/api/scoring/jobs', json={'filepaths': ['valid_cd.flac'], 'concurrency': 100})).status_code == 422
             assert (await client.post('/api/scoring/analyze', json={'filepath': 'valid_cd.flac', 'reference': '../x.wav'})).status_code == 403
             assert (await client.post('/api/scoring/analyze', json={'filepath': 'valid_cd.flac', 'mode': 'BAD'})).status_code == 422
     asyncio.run(api_checks())
+
+def test_fast_preliminary_result_does_not_overwrite_canonical(audio_library, tmp_path):
+    root, _ = audio_library
+    svc = AnalysisService(root, tmp_path / 'fast.sqlite')
+    fast_job = svc.submit(['valid_cd.flac'], mode='FAST', concurrency=1)
+    assert wait_job(svc, fast_job)['status'] == 'COMPLETED'
+    updates = svc.updates(fast_job)
+    assert len(updates) == 1
+    assert updates[0]['quality']['code'] == 'PRELIMINARY'
+    assert svc.updates(fast_job, updates[0]['seq']) == []
+    assert svc.saved_result('valid_cd.flac')['mode'] == 'FAST'
+
+    full_job = svc.submit(['valid_cd.flac'], mode='BALANCED', concurrency=1)
+    assert wait_job(svc, full_job)['status'] == 'COMPLETED'
+    assert svc.saved_result('valid_cd.flac')['mode'] == 'BALANCED'
+
+    fast_again = svc.submit(['valid_cd.flac'], mode='FAST', concurrency=1)
+    assert wait_job(svc, fast_again)['status'] == 'COMPLETED'
+    assert svc.saved_result('valid_cd.flac')['mode'] == 'BALANCED'
+
 
 def test_cancel_and_symlink_escape(audio_library, tmp_path):
     root, _ = audio_library

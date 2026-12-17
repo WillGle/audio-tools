@@ -148,7 +148,7 @@ Metadata rule checks declared user expectations (codec, container, sample rate, 
 `AnalysisService` stores:
 
 - `analysis_cache`: keyed by SHA-256 of file content, suffix, reference hash, config, tool versions, engine signature, mode, and claims.
-- `analysis_files`: latest canonical result per relative file path.
+- `analysis_files`: latest canonical result per relative file path. A `FAST` preliminary result can fill an unchecked file or refresh another preliminary result, but it never overwrites a `BALANCED`/`DEEP` canonical result.
 - `scoring_jobs` and `scoring_results`: job state, options, progress, per-file results, and errors.
 
 Jobs run in background threads with bounded concurrency (1-4), cancellation, resume, retry-errors, progress rows, and export as JSON, JSONL, or CSV. Restart marks unfinished jobs `INTERRUPTED`. Files changed during analysis are rejected. A failing or unavailable tool does not create a fake result.

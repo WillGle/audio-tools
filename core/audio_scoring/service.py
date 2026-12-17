@@ -108,10 +108,13 @@ class AnalysisService:
             if self._changed(before, after) or (ref and self._changed(ref_before, ref.stat())):
                 raise ToolError('Tệp thay đổi trong lúc phân tích')
             data['file_stat'] = {'size_bytes': after.st_size, 'mtime_ns': after.st_mtime_ns, 'ctime_ns': after.st_ctime_ns}
-            # Keep the dashboard's canonical result independent of FAST scans,
-            # user claims, and reference comparisons.
+            # Keep the dashboard's non-FAST canonical result independent of FAST
+            # scans, user claims, and reference comparisons. FAST may fill an
+            # unchecked file or replace an older preliminary result, but never
+            # downgrade a canonical BALANCED/DEEP result.
             canonical = mode != 'FAST' and not claims and ref is None
-            if not row or canonical:
+            preliminary = mode == 'FAST' and not claims and ref is None
+            if not row or canonical or preliminary:
                 with closing(self.connect()) as conn:
                     payload = json.dumps(data, ensure_ascii=False, allow_nan=False)
                     if not row:
@@ -119,6 +122,12 @@ class AnalysisService:
                     if canonical:
                         conn.execute('INSERT OR REPLACE INTO analysis_files VALUES (?,?)',
                                      (str(path.relative_to(self.root)), payload))
+                    elif preliminary:
+                        conn.execute(
+                            """INSERT INTO analysis_files(filepath,result) VALUES (?,?)
+                               ON CONFLICT(filepath) DO UPDATE SET result=excluded.result
+                               WHERE json_extract(analysis_files.result, '$.preliminary') = 1""",
+                            (str(path.relative_to(self.root)), payload))
                     conn.commit()
             return data
         finally:
@@ -389,3 +398,23 @@ class AnalysisService:
             rows = conn.execute(f'SELECT payload FROM scoring_results WHERE job_id=? ORDER BY {nulls}{columns[sort]} {direction}, seq ASC LIMIT ? OFFSET ?',
                                 (job_id, limit, offset)).fetchall()
         return [json.loads(row[0]) for row in rows]
+
+    def updates(self, job_id, after_seq=0, limit=500):
+        """Compact per-file results for incremental live UI updates."""
+        self.job(job_id)
+        with closing(self.connect()) as conn:
+            rows = conn.execute(
+                'SELECT seq,filepath,payload FROM scoring_results WHERE job_id=? AND seq>? ORDER BY seq ASC LIMIT ?',
+                (job_id, after_seq, limit)).fetchall()
+        out = []
+        for seq, filepath, payload in rows:
+            data = json.loads(payload)
+            result = data.get('result') or {}
+            out.append({
+                'seq': seq,
+                'filepath': filepath,
+                'error': data.get('error'),
+                'quality': result.get('quality') if result else None,
+                'score': result.get('score') if result else None,
+            })
+        return out
