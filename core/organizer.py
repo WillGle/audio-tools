@@ -10,9 +10,12 @@ Files are only moved after preview/confirmation; every move is journaled for
 rollback.
 """
 from collections import Counter
+from html import unescape
 import os
 from pathlib import Path
+import re
 from string import Formatter
+import unicodedata
 
 import mutagen
 
@@ -64,7 +67,9 @@ def _read_metadata(path):
     artist = _tag(audio, 'artist')
     albumartist = _tag(audio, 'albumartist')
     album = _tag(audio, 'album')
-    track = _tag(audio, 'tracknumber').split('/')[0]
+    track_raw = _tag(audio, 'tracknumber')
+    track, _, inline_total = track_raw.partition('/')
+    track_total = _tag(audio, 'tracktotal') or _tag(audio, 'totaltracks') or inline_total
     disc = _tag(audio, 'discnumber').split('/')[0]
     date = _tag(audio, 'date') or _tag(audio, 'year')
     year = date[:4] if len(date) >= 4 and date[:4].isdigit() else ''
@@ -73,28 +78,145 @@ def _read_metadata(path):
         'artist': artist,
         'albumartist': albumartist,
         'album': album,
-        'track': track,
+        'track': track.strip(),
+        'track_total': track_total.strip(),
         'disc': disc,
         'year': year,
     }
 
 
+_CREDIT_SPLIT_RE = re.compile(
+    r'\s*(?:,|;|/|&|\+|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b)\s*', re.IGNORECASE)
+_GENERIC_CREDITS = {'various artists', 'various', 'unknown artist', 'unknown', 'none'}
+
+
+def _clean_text(value):
+    return ' '.join(unicodedata.normalize('NFKC', unescape(str(value or ''))).split())
+
+
+def _fold_text(value):
+    text = unicodedata.normalize('NFKC', _clean_text(value))
+    text = text.replace('đ', 'd').replace('Đ', 'D')
+    text = ''.join(ch for ch in unicodedata.normalize('NFD', text)
+                   if unicodedata.category(ch) != 'Mn')
+    return ' '.join(text.split()).casefold()
+
+
+def _artist_key(value):
+    folded = re.sub(r'[^\w\s-]', ' ', _fold_text(value))
+    return ' '.join(folded.split()).strip(' -')
+
+
+def _credit_tokens(value):
+    folded = _fold_text(value)
+    tokens = set()
+    for part in _CREDIT_SPLIT_RE.split(folded):
+        token = _artist_key(part)
+        if token and token not in _GENERIC_CREDITS:
+            tokens.add(token)
+    return tokens
+
+
+def _preferred_display(values):
+    cleaned = [name for name in (_clean_text(value) for value in values) if name]
+    if not cleaned:
+        return ''
+    counts = Counter(cleaned)
+    return sorted(counts, key=lambda name: (-counts[name], _fold_text(name), name))[0]
+
+
 def _album_key(item):
     # Year tags are often missing/inconsistent between tracks of one album;
     # keying on the album name keeps a collaboration album together.
-    album = ' '.join(item['album'].split())
+    album = _clean_text(item.get('album'))
     if not album:
         return None
     return album.casefold()
 
 
+def _track_total_set(group_items):
+    totals = set()
+    for item in group_items:
+        value = str(item.get('track_total') or '').strip()
+        if value.isdigit() and int(value) > 0:
+            totals.add(int(value))
+    return totals
+
+
+def _year_set(group_items):
+    return {str(item.get('year') or '')[:4] for item in group_items
+            if str(item.get('year') or '')[:4].isdigit()}
+
+
+def _track_positions(group_items):
+    positions = set()
+    for item in group_items:
+        track = str(item.get('track') or '').split('/')[0].strip()
+        if not track.isdigit() or int(track) <= 0:
+            continue
+        disc = str(item.get('disc') or '').split('/')[0].strip()
+        disc_number = int(disc) if disc.isdigit() and int(disc) > 0 else 1
+        positions.add((disc_number, int(track)))
+    return positions
+
+
+def _clusters_mergeable(cluster_a, cluster_b, items):
+    group_a = [items[i] for i in cluster_a['indices']]
+    group_b = [items[i] for i in cluster_b['indices']]
+    years_a, years_b = _year_set(group_a), _year_set(group_b)
+    if years_a and years_b and years_a.isdisjoint(years_b):
+        return False
+    totals_a, totals_b = _track_total_set(group_a), _track_total_set(group_b)
+    if totals_a and totals_b and totals_a.isdisjoint(totals_b):
+        return False
+    if _track_positions(group_a) & _track_positions(group_b):
+        return False
+    if cluster_a['tokens'] & cluster_b['tokens']:
+        return True
+    # Unrelated credit lists can still describe one compilation/collab release
+    # when release-level tags agree and track positions do not collide.
+    return bool((years_a & years_b) or (totals_a & totals_b))
+
+
+def _merged_album_artist(clusters, component_indices, items):
+    common = set.intersection(*(cluster['tokens'] for cluster in clusters)) if clusters else set()
+    if common:
+        exact = [(len(cluster['indices']), cluster['display']) for cluster in clusters
+                 if cluster['tokens'] == common]
+        if exact:
+            exact.sort(key=lambda pair: (-pair[0], _fold_text(pair[1]), pair[1]))
+            return exact[0][1]
+    total = len(component_indices)
+    best_name = ''
+    best_support = 0
+    for cluster in clusters:
+        support = 0
+        for index in component_indices:
+            item = items[index]
+            explicit = _artist_key(item.get('albumartist'))
+            if explicit:
+                if explicit == cluster['key']:
+                    support += 1
+            elif (_artist_key(item.get('artist')) == cluster['key']
+                  or (_credit_tokens(item.get('artist')) & cluster['tokens'])):
+                support += 1
+        if support > best_support:
+            best_support = support
+            best_name = cluster['display']
+    if best_support * 2 > total:
+        return best_name
+    return 'Various Artists'
+
+
 def _resolve_album_artists(items):
     """Return one stable album artist per item (list aligned with items).
 
-    Explicit ALBUMARTIST always wins.  Without it: one shared artist stays
-    that artist; several artists make the album a Various Artists release
-    instead of splitting it per track artist.  When an album title is reused
-    by different explicit album artists they stay separate releases.
+    Tracks sharing an album title are kept in one album when their release
+    metadata agrees: one explicit ALBUMARTIST wins, credit-list variants that
+    share an artist collapse to that primary artist, and collab/compilation
+    credits with compatible year/total-tracks and non-overlapping track numbers
+    collapse to Various Artists.  Truly distinct releases that reuse a title
+    (conflicting track totals/years or overlapping track numbers) stay apart.
     """
     resolved = [item.get('albumartist') or item.get('artist') or '' for item in items]
     groups = {}
@@ -104,32 +226,93 @@ def _resolve_album_artists(items):
             groups.setdefault(key, []).append(index)
     for indices in groups.values():
         group_items = [items[i] for i in indices]
-        explicit = Counter(item['albumartist'] for item in group_items if item['albumartist'])
-        if len(explicit) == 1:
-            album_artist = next(iter(explicit))
+        explicit_indices = [i for i in indices if _artist_key(items[i].get('albumartist'))]
+        if not explicit_indices:
+            shared = _shared_artist(group_items)
             for i in indices:
-                resolved[i] = album_artist
+                resolved[i] = shared
             continue
-        if len(explicit) > 1:
-            # Distinct explicit album artists: keep each release separate.
-            fallback = _shared_artist(group_items)
-            for i in indices:
-                item = items[i]
-                resolved[i] = item['albumartist'] or (item['artist'] if _shared_artist(group_items) else fallback)
+
+        clusters = {}
+        for i in explicit_indices:
+            raw = _clean_text(items[i].get('albumartist'))
+            key = _artist_key(raw)
+            cluster = clusters.setdefault(
+                key, {'key': key, 'values': [], 'indices': [], 'tokens': set()})
+            cluster['values'].append(raw)
+            cluster['indices'].append(i)
+            cluster['tokens'].update(_credit_tokens(raw))
+        cluster_list = []
+        for cluster in clusters.values():
+            cluster['display'] = _preferred_display(cluster.pop('values'))
+            cluster_list.append(cluster)
+
+        parent = list(range(len(cluster_list)))
+
+        def find(value):
+            while parent[value] != value:
+                parent[value] = parent[parent[value]]
+                value = parent[value]
+            return value
+
+        def union(left, right):
+            root_left, root_right = find(left), find(right)
+            if root_left != root_right:
+                parent[root_right] = root_left
+
+        for left in range(len(cluster_list)):
+            for right in range(left + 1, len(cluster_list)):
+                if _clusters_mergeable(cluster_list[left], cluster_list[right], items):
+                    union(left, right)
+        components = {}
+        for index, cluster in enumerate(cluster_list):
+            components.setdefault(find(index), []).append(cluster)
+
+        component_displays = []
+        for component in components.values():
+            component_indices = [i for cluster in component for i in cluster['indices']]
+            if len(component) == 1:
+                display = component[0]['display']
+            else:
+                display = _merged_album_artist(component, component_indices, items)
+            component_displays.append((component, display))
+            for i in component_indices:
+                resolved[i] = display
+
+        missing = [i for i in indices if not _artist_key(items[i].get('albumartist'))]
+        if not missing:
             continue
-        resolved_artist = _shared_artist(group_items)
-        for i in indices:
-            resolved[i] = resolved_artist
+        if len(component_displays) == 1:
+            display = component_displays[0][1]
+            for i in missing:
+                resolved[i] = display
+            continue
+        for i in missing:
+            item = items[i]
+            artist_key = _artist_key(item.get('artist'))
+            artist_tokens = _credit_tokens(item.get('artist'))
+            matches = []
+            for component, display in component_displays:
+                keys = {cluster['key'] for cluster in component}
+                tokens = set().union(*(cluster['tokens'] for cluster in component))
+                if artist_key in keys or (artist_tokens & tokens):
+                    matches.append(display)
+            if len(set(matches)) == 1:
+                resolved[i] = matches[0]
+            else:
+                resolved[i] = _clean_text(item.get('artist')) or _shared_artist(group_items) or ''
     return resolved
 
 
 def _shared_artist(group_items):
     distinct = {}
     for item in group_items:
-        if item['artist']:
-            distinct.setdefault(item['artist'].casefold(), item['artist'])
+        display = _clean_text(item.get('artist'))
+        key = _artist_key(display)
+        if key:
+            distinct.setdefault(key, []).append(display)
     if len(distinct) == 1:
-        return next(iter(distinct.values()))
+        return _preferred_display(next(iter(distinct.values())))
     if len(distinct) > 1:
         return 'Various Artists'
     return ''
@@ -152,7 +335,7 @@ def metadata_plan(root, folder='', filename_format=DEFAULT_FILENAME_FORMAT):
                 continue
             item = {'original_path': str(path.relative_to(root)), 'dest_path': None,
                     'artist': '', 'album_artist': '', 'album': '', 'title': '',
-                    'track': '', 'disc': '', 'year': '',
+                    'track': '', 'track_total': '', 'disc': '', 'year': '',
                     'status': 'REVIEW', 'reason': ''}
             try:
                 vault_path(root, path)

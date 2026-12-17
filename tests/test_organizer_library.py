@@ -51,6 +51,76 @@ def test_explicit_albumartist_groups_album_and_track_artist_is_not_a_folder(audi
     assert all('Ca sĩ A' not in d and 'Ca sĩ B' not in d for d in dests)
 
 
+def test_collaboration_album_with_shared_primary_in_credit_lists_stays_together(audio_library, tmp_path):
+    root, manifest = audio_library
+    source = root / manifest['valid_cd']['path']
+    downloads = tmp_path / 'Downloads'
+    make_track(source, downloads / '05.flac', title='Dreamy Eyes', artist='Ian Rees',
+               albumartist='Nhạc sĩ A', album='Nhạc phim', date='2019', tracknumber='5/21')
+    make_track(source, downloads / '21.flac', title='Viết Lên Cây', artist='Ca sĩ B',
+               albumartist='Nhạc sĩ A, Ca sĩ B', album='Nhạc phim', date='2019', tracknumber='21/21')
+    plan = metadata_plan(tmp_path, 'Downloads')
+    assert {item['album_artist'] for item in plan['items']} == {'Nhạc sĩ A'}
+    assert sorted(item['dest_path'] for item in plan['items']) == [
+        'Nhạc sĩ A/Nhạc phim/05 - Dreamy Eyes.flac',
+        'Nhạc sĩ A/Nhạc phim/21 - Viết Lên Cây.flac',
+    ]
+
+
+def test_collaboration_album_with_disjoint_credit_lists_groups_under_various_artists(audio_library, tmp_path):
+    root, manifest = audio_library
+    source = root / manifest['valid_cd']['path']
+    downloads = tmp_path / 'Downloads'
+    make_track(source, downloads / '01.flac', title='Bài A', artist='Ca sĩ A',
+               albumartist='Ca sĩ A', album='Album Hợp Tác', date='2024', tracknumber='1/2')
+    make_track(source, downloads / '02.flac', title='Bài B', artist='Ca sĩ B',
+               albumartist='Ca sĩ B', album='Album Hợp Tác', date='2024', tracknumber='2/2')
+    plan = metadata_plan(tmp_path, 'Downloads')
+    assert {item['album_artist'] for item in plan['items']} == {'Various Artists'}
+    assert sorted(item['dest_path'] for item in plan['items']) == [
+        'Various Artists/Album Hợp Tác/01 - Bài A.flac',
+        'Various Artists/Album Hợp Tác/02 - Bài B.flac',
+    ]
+
+
+def test_distinct_releases_sharing_album_title_stay_separate_when_totals_conflict(audio_library, tmp_path):
+    root, manifest = audio_library
+    source = root / manifest['valid_cd']['path']
+    downloads = tmp_path / 'Downloads'
+    make_track(source, downloads / 'hyukoh.flac', title='Comes and Goes', artist='HYUKOH',
+               albumartist='HYUKOH', album='22', tracknumber='6/17')
+    make_track(source, downloads / 'mono.flac', title='Em Là', artist='Mono, Onionn.',
+               albumartist='Mono', album='22', date='2022', tracknumber='3/11')
+    plan = metadata_plan(tmp_path, 'Downloads')
+    assert sorted(item['dest_path'] for item in plan['items']) == [
+        'HYUKOH/22/06 - Comes and Goes.flac',
+        'Mono/22/03 - Em Là.flac',
+    ]
+
+
+def test_accent_and_nbsp_albumartist_variants_collapse_to_majority_spelling(audio_library, tmp_path):
+    root, manifest = audio_library
+    source = root / manifest['valid_cd']['path']
+    downloads = tmp_path / 'Downloads'
+    make_track(source, downloads / '01.flac', title='Bạn thỏ tivi nhỏ', artist='Ngot\u00a0',
+               albumartist='Ngot\u00a0', album='Gieo', date='2022', tracknumber='1/3')
+    make_track(source, downloads / '02.flac', title='Mấy Khi', artist='Ngọt',
+               albumartist='Ngọt', album='Gieo', date='2022', tracknumber='2/3')
+    make_track(source, downloads / '03.flac', title='Em Trang Trí', artist='Ngọt',
+               albumartist='Ngọt', album='Gieo', date='2022', tracknumber='3/3')
+    plan = metadata_plan(tmp_path, 'Downloads')
+    assert {item['album_artist'] for item in plan['items']} == {'Ngọt'}
+    assert sorted(item['dest_path'] for item in plan['items']) == [
+        'Ngọt/Gieo/01 - Bạn thỏ tivi nhỏ.flac',
+        'Ngọt/Gieo/02 - Mấy Khi.flac',
+        'Ngọt/Gieo/03 - Em Trang Trí.flac',
+    ]
+    snapshot = scan_library(tmp_path)
+    assert snapshot['stats']['total_albums'] == 1
+    assert snapshot['albums'][0]['album_artist'] == 'Ngọt'
+    assert snapshot['albums'][0]['track_count'] == 3
+
+
 def test_single_shared_artist_album_falls_back_to_that_artist(audio_library, tmp_path):
     root, manifest = audio_library
     source = root / manifest['valid_cd']['path']
