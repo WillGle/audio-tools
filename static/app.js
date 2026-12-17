@@ -161,7 +161,7 @@ const JOB_STATUS = {
 };
 
 const ACTIVE_JOB_STATUS = new Set(['QUEUED', 'SCANNING', 'RUNNING', 'CANCELLING']);
-const LAZY_PAGE_SIZE = { albums: 60, songs: 200, organize: 80, unassigned: 48 };
+const LAZY_PAGE_SIZE = { albums: 60, songs: 200, organize: 80, unassigned: 12 };
 
 let lazyMoreObserver = null;
 
@@ -471,8 +471,11 @@ function scheduleRecognitionPoll() {
   if (!running) return;
   state.recognitionPollTimer = setTimeout(async () => {
     state.recognitionPollTimer = null;
+    const wasRunning = Boolean(state.recognition && state.recognition.index && state.recognition.index.running);
     await loadRecognitionStatus();
+    const isRunning = Boolean(state.recognition && state.recognition.index && state.recognition.index.running);
     if (state.view === 'settings') render();
+    else if (state.view === 'organize' && wasRunning && !isRunning) renderOrganizeView();
   }, 1500);
 }
 
@@ -2428,6 +2431,7 @@ function renderSettingsView() {
             </div>
             ${indexRunning ? `<div class="progress" role="progressbar" aria-label="Tiến độ lập chỉ mục nhận diện" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${indexPct}"><span style="width:${indexPct}%"></span></div>` : ''}
             <span class="wt-meta">Lần lập chỉ mục gần nhất: ${esc(fmtDateTime(rec && rec.last_indexed_at))}</span>
+            ${recIndex.cancelled && !indexRunning ? '<span class="wt-meta">Lần lập chỉ mục gần nhất đã dừng trước khi hoàn tất.</span>' : ''}
           </div>
           <details class="drawer-details">
             <summary>AcoustID client key (tùy chọn)</summary>
@@ -2450,8 +2454,10 @@ function renderSettingsView() {
             <button type="button" class="wt-button wt-small" data-action="refresh-playlists">Làm mới</button>
           </div>
           <p class="wt-description">Tạo tệp .nsp trong thư mục nhạc để Navidrome lọc theo chất lượng đã ghi tag. Đây chỉ là bộ lọc theo tag, không xác minh nguồn master.</p>
-          ${state.playlistsError ? `<div class="notice danger"><span>${esc(state.playlistsError)}</span></div>` : ''}
-          ${playlists === null ? '<div class="empty-state"><span class="wt-spinner" aria-hidden="true"></span><p>Đang tải danh sách playlist…</p></div>'
+          ${state.playlistsError ? `<div class="notice danger row-between"><span>${esc(state.playlistsError)}</span><button type="button" class="wt-button wt-small" data-action="refresh-playlists">Thử lại</button></div>` : ''}
+          ${playlists === null ? (state.playlistsError
+            ? '<div class="empty-state"><p>Không tải được danh sách smart playlist.</p></div>'
+            : '<div class="empty-state"><span class="wt-spinner" aria-hidden="true"></span><p>Đang tải danh sách playlist…</p></div>')
             : !playlists.length ? '<div class="empty-state"><p>Chưa có mẫu smart playlist.</p></div>'
               : `<div class="playlist-list">${playlists.map((pl) => `
                   <div class="playlist-row">
@@ -4188,7 +4194,21 @@ async function init() {
     renderFatal(e);
     return;
   }
-  state.view = 'quality';
+  let initialAlbum = null;
+  try {
+    const match = /^#album=(.+)$/.exec(window.location.hash || '');
+    if (match) initialAlbum = decodeURIComponent(match[1]);
+  } catch (e) {}
+  if (!initialAlbum && history.state && history.state.albumId) {
+    initialAlbum = history.state.albumId;
+  }
+  if (initialAlbum && state.albumMap.has(initialAlbum)) {
+    state.view = 'library';
+    state.albumId = initialAlbum;
+    document.title = 'Thư viện · Audio Tools';
+  } else {
+    state.view = 'quality';
+  }
   render();
   loadLatestJob();
 }
