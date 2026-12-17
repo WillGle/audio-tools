@@ -41,7 +41,7 @@ const state = {
   job: undefined, // undefined = not loaded yet, null = none
   pollTimers: {},
 
-  albumJob: null,
+  albumJobs: new Map(),
 
   organizePlan: null,
   organizeFolder: '',
@@ -534,11 +534,13 @@ async function loadPlaylists(force = false) {
 /* --------------------------------------------------------------------------
  * Polling scoring jobs
  * ------------------------------------------------------------------------ */
-function pollJob(jobId, onUpdate, onDone) {
+function pollJob(jobId, onUpdate, onDone, onError) {
   if (state.pollTimers[jobId]) clearTimeout(state.pollTimers[jobId]);
+  let failures = 0;
   const tick = async () => {
     try {
       const job = await api(`/api/scoring/jobs/${encodeURIComponent(jobId)}`);
+      failures = 0;
       await onUpdate(job);
       if (!isActiveJob(job.status)) {
         delete state.pollTimers[jobId];
@@ -546,9 +548,15 @@ function pollJob(jobId, onUpdate, onDone) {
         return;
       }
     } catch (e) {
+      failures += 1;
+      if (failures <= 3) {
+        if (failures === 1) toast(`Không đọc được tiến độ quét: ${e.message}`, 'danger');
+        state.pollTimers[jobId] = setTimeout(tick, 1500);
+        return;
+      }
       delete state.pollTimers[jobId];
-      toast(`Không đọc được tiến độ quét: ${e.message}`, 'danger');
-      await onDone(null);
+      if (onError) await onError(e);
+      else await onDone(null);
       return;
     }
     state.pollTimers[jobId] = setTimeout(tick, 1000);
@@ -586,8 +594,15 @@ function startQualityPolling(jobId) {
     if (job && job.status === 'COMPLETED') toast('Đã quét xong chất lượng.', 'ok');
     else if (job && job.status === 'FAILED') toast(job.message || 'Lượt quét lỗi.', 'danger');
     else if (job && job.status === 'CANCELLED') toast('Đã huỷ lượt quét; kết quả trước đó vẫn được giữ.', 'warn');
+    else if (job && job.status === 'INTERRUPTED') toast(job.message || 'Lượt quét bị gián đoạn.', 'warn');
     if (state.view === 'quality') renderQualityView();
     else if (state.view === 'library') render();
+  }, async (e) => {
+    // Keep the active job visible instead of silently enabling a duplicate scan.
+    if (state.job && state.job.id === jobId) {
+      state.job = { ...state.job, message: `Không đọc được tiến độ quét: ${e.message}` };
+      if (state.view === 'quality') renderJobSlot();
+    }
   });
 }
 
@@ -616,27 +631,38 @@ async function startQualityScan() {
 }
 
 async function startAlbumScan(album) {
-  if (state.albumJob && state.albumJob.albumId === album.id && isActiveJob(state.albumJob.status)) return;
+  const existing = state.albumJobs.get(album.id);
+  if (existing && isActiveJob(existing.status)) return;
   try {
     const res = await api('/api/scoring/jobs', {
       method: 'POST',
       body: { filepaths: album.track_paths, mode: 'BALANCED', concurrency: 2 },
     });
-    state.albumJob = {
+    const initial = {
       albumId: album.id, id: res.job_id, status: 'QUEUED',
       total: album.track_count, completed: 0, errors: 0, message: '',
     };
+    state.albumJobs.set(album.id, initial);
     renderAlbumScanArea();
     pollJob(res.job_id, (job) => {
       if (!job) return;
-      state.albumJob = { ...state.albumJob, ...job, albumId: album.id };
+      const current = state.albumJobs.get(album.id);
+      if (!current || current.id !== res.job_id) return;
+      state.albumJobs.set(album.id, { ...current, ...job, id: res.job_id, albumId: album.id });
       if (state.view === 'library' && state.albumId === album.id) renderAlbumScanArea();
     }, async (job) => {
-      if (job) state.albumJob = { ...state.albumJob, ...job, albumId: album.id };
+      const current = state.albumJobs.get(album.id);
+      if (!current || current.id !== res.job_id) return;
+      if (job) {
+        state.albumJobs.set(album.id, { ...current, ...job, id: res.job_id, albumId: album.id });
+      } else {
+        state.albumJobs.set(album.id, { ...current, status: 'FAILED', message: 'Không đọc được tiến độ kiểm tra album.' });
+        toast('Không đọc được tiến độ kiểm tra album.', 'danger');
+      }
       await refreshLibrary(true);
       if (job && job.status === 'COMPLETED') toast(`Đã kiểm tra album “${album.album}”.`, 'ok');
       else if (job && job.status === 'FAILED') toast(job.message || 'Kiểm tra album lỗi.', 'danger');
-      if (state.view === 'library' && state.albumId === album.id) render();
+      if (state.view === 'library') render();
       else if (state.view === 'quality') renderQualityView();
     });
   } catch (e) {
@@ -863,6 +889,7 @@ function qualityJobCardHtml(job) {
   const done = job.completed || 0;
   const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
   const active = isActiveJob(job.status);
+  const resumable = ['INTERRUPTED', 'FAILED', 'CANCELLED'].includes(job.status);
   const exports = job.status === 'COMPLETED' ? `
       <a class="wt-button wt-small" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=json">JSON</a>
       <a class="wt-button wt-small" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=jsonl">JSONL</a>
@@ -877,6 +904,7 @@ function qualityJobCardHtml(job) {
         </div>
         <div class="row">
           ${active ? `<button class="wt-button wt-small" type="button" data-action="cancel-job" data-job-id="${esc(job.id)}">Huỷ lượt quét</button>` : ''}
+          ${resumable ? `<button class="wt-button wt-small" type="button" data-action="resume-job" data-job-id="${esc(job.id)}">Tiếp tục quét</button>` : ''}
           ${exports}
         </div>
       </div>
@@ -1370,7 +1398,8 @@ function renderAlbumView() {
   }
   const tracks = (state.library.tracks || []).filter((t) => t.album_id === album.id);
   const totalDuration = album.duration || 0;
-  const active = state.albumJob && state.albumJob.albumId === album.id && isActiveJob(state.albumJob.status);
+  const albumJob = state.albumJobs.get(album.id);
+  const active = Boolean(albumJob && isActiveJob(albumJob.status));
   $('#view').innerHTML = `
     <div class="album-focus">
       <div class="row">
@@ -1429,7 +1458,7 @@ function renderAlbumScanArea() {
   if (!area || !slot) return;
   const album = state.albumMap.get(state.albumId);
   if (!album) return;
-  const job = state.albumJob && state.albumJob.albumId === album.id ? state.albumJob : null;
+  const job = state.albumJobs.get(album.id) || null;
   const active = job && isActiveJob(job.status);
   const btn = area.querySelector('[data-action="scan-album"]');
   if (btn) {
@@ -3523,6 +3552,24 @@ async function runAction(action, el, event) {
       try {
         await api(`/api/scoring/jobs/${encodeURIComponent(el.dataset.jobId)}/cancel`, { method: 'POST', body: {} });
         toast('Đã gửi yêu cầu huỷ lượt quét.', 'warn');
+      } catch (e) { toast(e.message, 'danger'); }
+      return;
+    }
+    case 'resume-job': {
+      const jobId = el.dataset.jobId;
+      if (!jobId) return;
+      try {
+        const res = await api(`/api/scoring/jobs/${encodeURIComponent(jobId)}/resume`, {
+          method: 'POST', body: {},
+        });
+        if (!res || !res.job_id) return;
+        state.job = {
+          id: res.job_id, status: 'QUEUED', total: 0, completed: 0, errors: 0,
+          options: (state.job && state.job.options) || {},
+        };
+        startQualityPolling(res.job_id);
+        if (state.view === 'quality') renderQualityView();
+        toast('Đã tiếp tục lượt quét.', 'info');
       } catch (e) { toast(e.message, 'danger'); }
       return;
     }
