@@ -39,6 +39,7 @@ from core.recognizer import (
 )
 from core.tagger import (
     apply_audiophile_tags,
+    remap_tag_backups,
     revert_audiophile_tags,
     rollback_all_audiophile_tags,
 )
@@ -405,6 +406,12 @@ _organize_lock = Lock()
 _organize_plan_file = CACHE_DIR / 'metadata_organize_plan.json'
 
 
+def clear_organize_plan():
+    """Drop a saved preview after any file mutation that changes source stamps."""
+    with _organize_lock:
+        _organize_plan_file.unlink(missing_ok=True)
+
+
 class OrganizeRequest(BaseModel):
     folder: str = ''
     plan_id: str = ''
@@ -521,7 +528,9 @@ def organize_conflicts_resolve(req: OrganizeConflictResolveRequest):
             except (ValueError, OSError) as exc:
                 outcome['errors'].append(f'Không tạo lại được kế hoạch: {exc}')
                 outcome['success'] = False
-        conflicts = evaluate_conflicts(ROOT_DIR, saved_plan, _conflict_result)
+                _organize_plan_file.unlink(missing_ok=True)
+                saved_plan = None
+        conflicts = evaluate_conflicts(ROOT_DIR, saved_plan, _conflict_result) if saved_plan else None
         response = {**{key: value for key, value in outcome.items() if key != 'evaluation'},
                     'plan': saved_plan, 'conflicts': conflicts}
         return finish_library_change(response, archived_count)
@@ -550,6 +559,10 @@ def apply_metadata_organization(req: OrganizeApplyRequest):
         remap_analysis_results(moved)
         try:
             recognizer.remap_moved(moved)
+        except Exception:
+            pass
+        try:
+            remap_tag_backups(ROOT_DIR, moved)
         except Exception:
             pass
         _organize_plan_file.unlink(missing_ok=True)
@@ -581,6 +594,10 @@ def undo_metadata_organization():
         remap_analysis_results(moved)
         try:
             recognizer.remap_moved(moved)
+        except Exception:
+            pass
+        try:
+            remap_tag_backups(ROOT_DIR, moved)
         except Exception:
             pass
         _organize_plan_file.unlink(missing_ok=True)
@@ -618,6 +635,8 @@ def get_duplicates_report(refresh: bool = False):
 def archive_byte_duplicates(payload: Optional[ArchiveDupesRequest] = None):
     from core.duplicate_review import archive_duplicates
     result = archive_duplicates(ROOT_DIR, payload.files_to_archive if payload else None)
+    if result.get('archived_count'):
+        clear_organize_plan()
     return finish_library_change(result, result['archived_count'])
 
 
@@ -625,6 +644,8 @@ def archive_byte_duplicates(payload: Optional[ArchiveDupesRequest] = None):
 def rollback_duplicate_archives():
     from core.duplicate_review import restore_archives
     result = restore_archives(ROOT_DIR)
+    if result.get('restored_count'):
+        clear_organize_plan()
     return finish_library_change(result, result['restored_count'])
 
 
@@ -674,7 +695,11 @@ def rename_library_file(req: FileRenameRequest):
         recognizer.remap_moved(moves)
     except Exception:
         pass
-    _organize_plan_file.unlink(missing_ok=True)
+    try:
+        remap_tag_backups(ROOT_DIR, moves)
+    except Exception:
+        pass
+    clear_organize_plan()
     return finish_library_change(result, 1)
 
 
@@ -764,6 +789,23 @@ def _tag_one(filepath, mode):
     return ok, msg, result
 
 
+def refresh_caches_after_tag_change(filepath):
+    """Keep quality results and the recognition index attached after a tag write."""
+    try:
+        path = audio_path(filepath)
+        rel = str(path.relative_to(ROOT_DIR.resolve()))
+    except HTTPException:
+        return
+    try:
+        scoring_service.refresh_file_stat(rel)
+    except (ValueError, OSError):
+        pass
+    try:
+        recognizer.sync_after_metadata_edit(rel)
+    except Exception:
+        pass
+
+
 @app.get('/api/metadata')
 def get_metadata(filepath: str):
     p = audio_path(filepath)
@@ -788,6 +830,7 @@ def update_metadata(req: MetadataUpdateRequest):
         recognizer.sync_after_metadata_edit(rel)
     except Exception:
         pass
+    clear_organize_plan()
     return finish_library_change({'success': True, 'message': 'Đã lưu metadata.', 'metadata': metadata},
                                  True, req.navidrome_config, defer_scan=req.defer_scan)
 
@@ -797,7 +840,8 @@ def tag_apply(req: TagRequest):
     try:
         ok, msg, data = _tag_one(req.filepath, req.mode)
         if ok:
-            scoring_service.refresh_file_stat(req.filepath)
+            refresh_caches_after_tag_change(req.filepath)
+            clear_organize_plan()
     except HTTPException:
         raise
     except Exception as exc:
@@ -816,11 +860,10 @@ def tag_batch(req: BatchTagRequest):
             ok, msg = False, str(exc)
         if ok:
             success_count += 1
-            try:
-                scoring_service.refresh_file_stat(fp)
-            except (ValueError, OSError):
-                pass
+            refresh_caches_after_tag_change(fp)
         results.append({'filepath': fp, 'success': ok, 'message': msg})
+    if success_count:
+        clear_organize_plan()
     return finish_library_change({'success': True, 'total': len(req.filepaths),
                                   'tagged_count': success_count, 'results': results},
                                  success_count, req.navidrome_config)
@@ -831,16 +874,18 @@ def tag_revert(req: TagRevertRequest):
     p = audio_path(req.filepath)
     ok, msg = revert_audiophile_tags(str(p))
     if ok:
-        try:
-            scoring_service.refresh_file_stat(req.filepath)
-        except (ValueError, OSError):
-            pass
+        refresh_caches_after_tag_change(req.filepath)
+        clear_organize_plan()
     return finish_library_change({'success': ok, 'message': msg}, ok, req.navidrome_config)
 
 
 @app.post('/api/tag/rollback-all')
 def tag_rollback_all(req: Optional[TagRollbackAllRequest] = None):
-    count, _ = rollback_all_audiophile_tags(ROOT_DIR)
+    count, reverted_paths = rollback_all_audiophile_tags(ROOT_DIR)
+    for filepath in reverted_paths:
+        refresh_caches_after_tag_change(filepath)
+    if count:
+        clear_organize_plan()
     return finish_library_change({
         'success': True, 'reverted_count': count,
         'message': f'Đã khôi phục metadata gốc cho {count} bài hát.',

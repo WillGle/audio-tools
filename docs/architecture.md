@@ -117,7 +117,7 @@ The vault itself stores `.metadata_organize_rollback.json` for organizer undo an
 - Moving or renaming a file remaps its saved quality result to the new path and updates file stats.
 - Duplicate archive/restore verifies SHA-256 before and after, refuses to archive the last copy, and uses hard links to avoid overwriting.
 - Quality-conflict cleanup only archives files from conflict groups with current BALANCED results and a clear winning tier; unchecked/tie/review groups are refused. Files are SHA-256 verified and journaled before moving to `_Duplicates_Archive`, then the organizer preview is rebuilt; `/api/duplicates/rollback` restores them without overwriting.
-- Tag writes back up original managed tags before writing; revert restores from the backup. Tag-only edits refresh the stored file stat so existing quality results remain attached without re-decoding audio.
+- Tag writes back up original managed tags before writing; revert restores from the backup. Tag-only edits refresh the stored file stat so existing quality results remain attached without re-decoding audio. Any metadata or tag mutation clears the saved organizer preview because the source stamps changed; the organizer apply/rollback/rename/sidebar rename paths also remap original-tag backup rows.
 - Subprocess calls use fixed executable names and argument arrays, no shell, with timeouts and resource limits.
 - Decoder protocol and demuxer whitelists reject network/playlist inputs.
 

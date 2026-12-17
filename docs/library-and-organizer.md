@@ -82,11 +82,11 @@ The UI groups plan items by their destination album folder, with files lacking m
 2. Rechecks source file stamps and destination conflicts for every `READY` item.
 3. Calls `execute_tiering(..., mode='move', rollback_name='.metadata_organize_rollback.json')`.
 4. The move helper writes a journal entry (`original`, `moved_to`) before each `shutil.move` and refuses to overwrite an existing destination.
-5. After moves, saved quality results are remapped from old to new relative paths with updated file stats and filename, and local recognition fingerprint entries are moved to the new relative path.
+5. After moves, saved quality results are remapped from old to new relative paths with updated file stats and filename, local recognition fingerprint entries and original-tag backup rows are moved to the new relative path.
 6. Clears the plan and invalidates the library snapshot.
 7. Requests one Navidrome scan if configured.
 
-`POST /api/organize/rollback` reads the journal before rollback, restores files in reverse order without overwriting, remaps quality results back to original paths, clears the plan, invalidates the library snapshot, and requests one Navidrome scan.
+`POST /api/organize/rollback` reads the journal before rollback, restores files in reverse order without overwriting, remaps quality results and tag-backup rows back to original paths, clears the plan, invalidates the library snapshot, and requests one Navidrome scan.
 
 Errors are collected per item. Partial success keeps local changes and the journal entries for files that could not be restored or moved.
 
@@ -104,7 +104,7 @@ Limitations:
 - The new name is a plain filename (no `/`, `\`, control characters, reserved Windows names, leading dot, or trailing dot/space), keeps the original audio extension, and is limited to 255 UTF-8 bytes. If no extension is supplied, the original one is appended.
 - A destination that already exists or is a symlink returns 409 and is never overwritten; renaming to the current name is rejected.
 - The move uses the same `execute_tiering` journal and `.metadata_organize_rollback.json` as the organizer, so **Khôi phục vị trí cũ** in **Sắp xếp** restores it.
-- The saved quality result and recognition fingerprint index entry are remapped to the new relative path, the open organize preview is cleared, the library snapshot is invalidated, and one Navidrome scan is requested when configured.
+- The saved quality result, recognition fingerprint index entry, and original-tag backup record are remapped to the new relative path, the open organize preview is cleared, the library snapshot is invalidated, and one Navidrome scan is requested when configured.
 - The Library duplicate report is reloaded by the UI after rename or metadata save so duplicate-name groups and keeper choices reflect the changed files.
 
 ## Quality-based conflict cleanup

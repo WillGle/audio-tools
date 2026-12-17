@@ -113,5 +113,15 @@ def test_metadata_api_endpoints(tmp_path, monkeypatch):
         bad = client.post('/api/metadata', json={
             'filepath': 'missing_title.mp3', 'fields': {'track': 'x'}})
         assert bad.status_code == 400
-        escape = client.get('/api/metadata', params={'filepath': '../outside.mp3'})
-        assert escape.status_code == 403
+        escaped = client.get('/api/metadata', params={'filepath': '../outside.mp3'})
+        assert escaped.status_code == 403
+        preview = client.post('/api/organize/preview', json={})
+        assert preview.status_code == 200, preview.text
+        plan_id = preview.json()['plan_id']
+        assert (tmp_path / 'cache' / 'metadata_organize_plan.json').exists()
+        saved_again = client.post('/api/metadata', json={
+            'filepath': 'missing_title.mp3', 'fields': {'title': 'Tên mới hơn'}})
+        assert saved_again.status_code == 200
+        assert not (tmp_path / 'cache' / 'metadata_organize_plan.json').exists()
+        stale = client.post('/api/organize/conflicts', json={'plan_id': plan_id})
+        assert stale.status_code == 409

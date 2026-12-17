@@ -1,5 +1,6 @@
 import ast
 import base64
+from contextlib import closing
 from io import BytesIO
 import json
 import re
@@ -125,6 +126,39 @@ def backup_original_tags(p: Path) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def remap_tag_backups(root_dir, moves):
+    """Move original-tag backup rows to the new paths after a journaled move."""
+    root = Path(root_dir).resolve()
+    pairs = []
+    for old, new in moves or []:
+        if str(old) == str(new):
+            continue
+        old_path, new_path = Path(str(old)), Path(str(new))
+        old_abs = old_path.resolve() if old_path.is_absolute() else (root / old_path).resolve()
+        new_abs = new_path.resolve() if new_path.is_absolute() else (root / new_path).resolve()
+        if old_abs != new_abs:
+            pairs.append((str(old_abs), str(new_abs)))
+    if not pairs:
+        return 0
+    moved = 0
+    conn = get_backup_db()
+    try:
+        for old_key, new_key in pairs:
+            row = conn.execute(
+                "SELECT 1 FROM tag_backups WHERE filepath = ?", (old_key,)).fetchone()
+            if not row:
+                continue
+            if conn.execute("SELECT 1 FROM tag_backups WHERE filepath = ?", (new_key,)).fetchone():
+                continue
+            conn.execute("UPDATE tag_backups SET filepath = ? WHERE filepath = ?", (new_key, old_key))
+            moved += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return moved
+
 
 def get_audiophile_comment(audit_data: Dict[str, Any]) -> str:
     dr = audit_data.get('dynamic_range', {})
@@ -279,11 +313,8 @@ def revert_audiophile_tags(filepath: str) -> Tuple[bool, str]:
 
 def rollback_all_audiophile_tags(root_dir=None) -> Tuple[int, List[str]]:
     """Hoàn tác toàn bộ các tệp đã được gắn tag trong hệ thống."""
-    conn = get_backup_db()
-    c = conn.cursor()
-    c.execute("SELECT filepath FROM tag_backups")
-    rows = c.fetchall()
-    conn.close()
+    with closing(get_backup_db()) as conn:
+        rows = conn.execute("SELECT filepath FROM tag_backups").fetchall()
 
     success_count = 0
     reverted_paths = []
