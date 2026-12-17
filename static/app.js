@@ -1398,12 +1398,12 @@ function renderOrganizeBatchStatus() {
   const pct = batch.total ? Math.round((batch.done / batch.total) * 100) : 0;
   container.innerHTML = `<div class="notice ${batch.running ? 'info' : (batch.identified ? 'success' : 'info')}">
     <div class="stack-sm">
-      <div class="row-between">
-        <span>${batch.running ? `Đang nhận diện Chromaprint ${batch.done}/${batch.total} bài…` : 'Nhận diện Chromaprint đã dừng'}</span>
-        ${batch.running ? '<button type="button" class="wt-button wt-small" data-action="organize-batch-cancel">Dừng</button>' : ''}
+      <div class="batch-status-head">
+        <span class="batch-status-title">${batch.running ? `Đang nhận diện Chromaprint ${batch.done}/${batch.total} bài…` : 'Nhận diện Chromaprint đã dừng'}</span>
+        ${batch.running ? '<button type="button" class="wt-button wt-small batch-stop-btn" data-action="organize-batch-cancel">Dừng</button>' : ''}
       </div>
       <div class="progress" role="progressbar" aria-label="Tiến độ nhận diện Chromaprint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
-      <span class="wt-meta">Đã điền metadata: ${batch.identified} · Chưa đủ chắc chắn: ${batch.skipped} · Lỗi: ${batch.failed}${batch.current ? ` · Đang xử lý: ${esc(batch.current)}` : ''}</span>
+      <span class="wt-meta batch-status-meta">Đã điền metadata: ${batch.identified} · Chưa đủ chắc chắn: ${batch.skipped} · Lỗi: ${batch.failed}${batch.current ? ` · Đang xử lý: ${esc(batch.current)}` : ''}</span>
     </div>
   </div>`;
 }

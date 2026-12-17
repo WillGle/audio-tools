@@ -770,6 +770,31 @@ p {
   color: var(--status-success-fg);
 }
 
+.notice > .stack-sm {
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+}
+
+.batch-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: var(--space-3);
+}
+
+.batch-status-title,
+.batch-status-meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.batch-status-head .batch-stop-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .progress {
   width: 100%;
   height: var(--space-1);
