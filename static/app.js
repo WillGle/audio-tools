@@ -25,6 +25,7 @@ const state = {
   libraryListLimit: 200,
   libraryScroll: 0,
   albumId: null,
+  artistId: null,
 
   duplicates: null,
   duplicatesLoading: false,
@@ -34,6 +35,7 @@ const state = {
 
   qualityFilter: 'all',
   qualitySearch: '',
+  qualitySort: 'severity',
   qualityMode: 'BALANCED',
   qualityFolder: '',
   qualityConcurrency: '2',
@@ -44,6 +46,7 @@ const state = {
   albumJobs: new Map(),
 
   organizePlan: null,
+  organizeMode: 'plan',
   organizeFolder: '',
   organizeFormat: '{track} - {title}',
   organizeFilter: 'all',
@@ -100,6 +103,34 @@ const state = {
   recognitionMessage: null,
   recognitionPollTimer: null,
   lastFocusEl: null,
+  historyLog: [],
+  player: {
+    track: null,
+    queue: [],
+    index: -1,
+    playing: false,
+    shuffle: false,
+    repeat: 'off',
+    volume: 80,
+    currentTime: 0,
+    duration: 0,
+    audio: null,
+    loadToken: null,
+    pendingSeek: null,
+  },
+};
+
+const ICONS = {
+  back: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"></path></svg>',
+  play: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"></path></svg>',
+  pause: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="5" width="3.5" height="14" rx="1"></rect><rect x="13.5" y="5" width="3.5" height="14" rx="1"></rect></svg>',
+  more: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle></svg>',
+  check: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>',
+  warn: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5"></path><circle cx="12" cy="16.5" r=".8" fill="currentColor"></circle><circle cx="12" cy="12" r="9"></circle></svg>',
+  minus: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path></svg>',
+  folder: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>',
+  sparkle: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3"></path><circle cx="12" cy="12" r="3.5"></circle></svg>',
+  close: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>',
 };
 
 const QUALITY_CARDS = [
@@ -164,6 +195,7 @@ const ACTIVE_JOB_STATUS = new Set(['QUEUED', 'SCANNING', 'RUNNING', 'CANCELLING'
 const LAZY_PAGE_SIZE = { albums: 60, songs: 200, organize: 80, unassigned: 12 };
 
 let lazyMoreObserver = null;
+let lastRoutedHash = '';
 
 function observeLazyMore() {
   if (lazyMoreObserver) {
@@ -261,15 +293,146 @@ function initials(text) {
   return (words[0][0] + words[words.length - 1][0]).toUpperCase();
 }
 
-function coverHtml(album) {
-  const first = album.cover_track;
+function hashString(value) {
+  let hash = 0;
+  for (const ch of String(value || '')) hash = ((hash * 31) + ch.charCodeAt(0)) >>> 0;
+  return hash;
+}
+
+function artClass(value) {
+  return `art-${(hashString(value) % 6) + 1}`;
+}
+
+function trackCoverPath(track) {
+  if (!track) return '';
+  if (track.album_id) {
+    const album = state.albumMap && state.albumMap.get(track.album_id);
+    if (album && album.cover_track) return album.cover_track;
+  }
+  return track.path || '';
+}
+
+function coverInner(coverPath, label, glyph) {
+  const safeLabel = esc(label || glyph || '♪');
+  const img = coverPath
+    ? `<img src="/api/cover?filepath=${encodeURIComponent(coverPath)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`
+    : '';
+  return `<span class="cover-glyph">${safeLabel}</span>${img}`;
+}
+
+function albumCoverClass(album) {
+  return artClass(album.id || album.album || album.album_artist);
+}
+
+function coverHtml(album, opts = {}) {
+  const first = album.cover_track || '';
   const label = initials(album.album || album.album_artist);
-  if (!first) return `<div class="album-cover" aria-hidden="true"><span>${esc(label)}</span></div>`;
-  const url = `/api/cover?filepath=${encodeURIComponent(first)}`;
-  return `<div class="album-cover" aria-hidden="true">
-    <span>${esc(label)}</span>
-    <img src="${esc(url)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
-  </div>`;
+  const cls = opts.hero ? 'cover hero' : 'cover';
+  const extra = opts.round ? ' artist-cover' : '';
+  const art = artClass(album.id || album.album || album.album_artist);
+  return `<span class="${cls}${extra} ${art}" aria-hidden="true">${coverInner(first, label, label)}</span>`;
+}
+
+function trackCoverHtml(track, opts = {}) {
+  const cls = opts.tiny ? 'cover tiny' : 'cover';
+  const extra = opts.round ? ' artist-cover' : '';
+  const art = artClass(track.path || track.title || '');
+  return `<span class="${cls}${extra} ${art}" aria-hidden="true">${coverInner(trackCoverPath(track), initials(track.title || track.filename), '♪')}</span>`;
+}
+
+function groupTone(group) {
+  if (group === 'corrupt' || group === 'fake') return 'danger';
+  if (group === 'review') return 'warn';
+  if (group === 'lossy') return 'warn';
+  if (group === 'unchecked') return 'muted';
+  if (group === 'hires') return 'good';
+  if (group === 'lossless') return 'info';
+  return 'muted';
+}
+
+function groupShortLabel(group) {
+  const map = {
+    hires: 'Hi-Res', lossless: 'Lossless', lossy: 'Lossy', review: 'Cần xét',
+    fake: 'Nghi fake', corrupt: 'Lỗi', unchecked: 'Chưa KT',
+  };
+  return map[group] || group || 'Chưa KT';
+}
+
+function trackDurationSeconds(track) {
+  const n = Number(track && track.duration);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function trackArtistName(track) {
+  return (track && (track.artist || track.album_artist)) || 'Chưa rõ nghệ sĩ';
+}
+
+let artistCache = null;
+
+function getArtists() {
+  if (artistCache) return artistCache;
+  const tracks = (state.library && state.library.tracks) || [];
+  const albums = (state.library && state.library.albums) || [];
+  const albumMap = new Map(albums.map((album) => [album.id, album]));
+  const map = new Map();
+  for (const track of tracks) {
+    const name = trackArtistName(track);
+    const key = name.trim().toLocaleLowerCase('vi');
+    let entry = map.get(key);
+    if (!entry) {
+      entry = { name, tracks: [], albums: [], coverTrack: '', albumIds: new Set() };
+      map.set(key, entry);
+    }
+    entry.tracks.push(track);
+    if (track.album_id && !entry.albumIds.has(track.album_id)) {
+      entry.albumIds.add(track.album_id);
+      const album = albumMap.get(track.album_id);
+      if (album) entry.albums.push(album);
+    }
+    if (!entry.coverTrack) {
+      const album = track.album_id ? albumMap.get(track.album_id) : null;
+      entry.coverTrack = (album && album.cover_track) || track.path || '';
+    }
+  }
+  const collator = new Intl.Collator('vi', { sensitivity: 'base', numeric: true });
+  const list = Array.from(map.values()).sort((a, b) => collator.compare(a.name, b.name));
+  list.forEach((entry, index) => { entry.id = `a${index + 1}`; });
+  artistCache = list;
+  return artistCache;
+}
+
+function artistById(id) {
+  return getArtists().find((artist) => artist.id === id) || null;
+}
+
+function albumById(id) {
+  return state.albumMap.get(id) || null;
+}
+
+function albumTracks(album) {
+  if (!album || !state.library) return [];
+  const tracks = (state.library.tracks || []).filter((track) => track.album_id === album.id);
+  const collator = new Intl.Collator('vi', { sensitivity: 'base', numeric: true });
+  const discNum = (t) => (/^\d+$/.test(String(t.disc || '')) ? Number(t.disc) : 0);
+  const trackNum = (t) => (/^\d+$/.test(String(t.track || '')) ? Number(t.track) : 0);
+  return tracks.sort((a, b) => discNum(a) - discNum(b) || trackNum(a) - trackNum(b)
+    || collator.compare(a.filename || '', b.filename || '') || collator.compare(a.path || '', b.path || ''));
+}
+
+function albumSummary(album) {
+  const groups = album.quality_groups || {};
+  const bad = (groups.corrupt || 0) + (groups.fake || 0);
+  const review = groups.review || 0;
+  const unchecked = groups.unchecked || 0;
+  const lossy = groups.lossy || 0;
+  const total = album.track_count || 0;
+  if (bad) return { label: `${bad} bất thường`, tone: 'danger', note: `${bad} tệp nghi fake hoặc lỗi toàn vẹn` };
+  if (review) return { label: `${review} cần xem xét`, tone: 'warn', note: `${review} tệp cần kiểm tra thêm` };
+  if (unchecked === total && total) return { label: 'Chưa kiểm tra', tone: 'muted', note: 'Chưa có kết quả chất lượng' };
+  if (lossy === total && total) return { label: 'Lossy', tone: 'muted', note: 'Toàn bộ là lossy' };
+  if (unchecked) return { label: `${unchecked} chưa kiểm tra`, tone: 'muted', note: `${unchecked} tệp chưa có kết quả` };
+  const good = (groups.hires || 0) + (groups.lossless || 0);
+  return { label: 'Phổ đạt', tone: 'good', note: `${good}/${total} tệp đạt` };
 }
 
 function formatSummary(album) {
@@ -307,6 +470,24 @@ function setLibrary(lib) {
   state.library = lib;
   state.trackMap = new Map((lib.tracks || []).map((track) => [track.path, track]));
   state.albumMap = new Map((lib.albums || []).map((album) => [album.id, album]));
+  artistCache = null;
+  const player = state.player;
+  if (player) {
+    if (player.track) {
+      const fresh = state.trackMap.get(player.track.path);
+      if (fresh) {
+        player.track = fresh;
+        if (player.queue && player.queue.length) {
+          player.queue = player.queue.map((item) => state.trackMap.get(item.path) || item);
+          const idx = player.queue.findIndex((item) => item.path === fresh.path);
+          if (idx !== -1) player.index = idx;
+        }
+      }
+    }
+    if (player.queue && player.queue.length) {
+      player.queue = player.queue.map((item) => state.trackMap.get(item.path) || item);
+    }
+  }
 }
 
 function recomputeQualityStats() {
@@ -344,10 +525,8 @@ function refreshLiveQualityUI() {
     updateChipCounts('quality-filter', counts);
     renderQualityTable();
   } else if (state.view === 'library') {
-    updateChipCounts('library-filter', counts);
-    if (state.albumId) render();
-    else if (state.libraryMode === 'albums') renderLibraryGrid();
-    else if (state.libraryMode === 'songs') renderLibrarySongs();
+    if (state.albumId || state.artistId) render();
+    else renderLibraryContent();
   }
 }
 
@@ -393,6 +572,9 @@ function toast(message, tone = 'info', timeout = 6000) {
   if (!stack) return;
   const node = document.createElement('div');
   node.className = `toast ${tone}`;
+  const dot = document.createElement('span');
+  dot.className = 'toast-dot';
+  dot.setAttribute('aria-hidden', 'true');
   const text = document.createElement('span');
   text.textContent = message;
   const close = document.createElement('button');
@@ -400,8 +582,9 @@ function toast(message, tone = 'info', timeout = 6000) {
   close.setAttribute('aria-label', 'Đóng thông báo');
   close.textContent = '×';
   close.addEventListener('click', () => node.remove());
-  node.append(text, close);
+  node.append(dot, text, close);
   stack.append(node);
+  while (stack.children.length > 4) stack.firstElementChild.remove();
   if (timeout > 0) setTimeout(() => node.remove(), timeout);
 }
 
@@ -494,17 +677,20 @@ async function refreshLibrary(force = true) {
 }
 
 async function loadDuplicates(force = false) {
+  if (state.duplicatesLoading) return;
   state.duplicatesLoading = true;
   state.duplicatesError = null;
   state.duplicatesVisibleCount = 30;
-  renderLibraryView();
+  if (state.view === 'organize' && state.organizeMode === 'duplicates') renderOrganizeView();
+  else if (state.view === 'library') renderLibraryView();
   try {
     state.duplicates = await api(`/api/duplicates${force ? '?refresh=true' : ''}`);
   } catch (e) {
     state.duplicatesError = e.message;
   } finally {
     state.duplicatesLoading = false;
-    if (state.view === 'library') renderLibraryView();
+    if (state.view === 'organize' && state.organizeMode === 'duplicates') renderOrganizeView();
+    else if (state.view === 'library') renderLibraryView();
   }
 }
 
@@ -677,11 +863,18 @@ async function startAlbumScan(album) {
  * Sidebar & view shell
  * ------------------------------------------------------------------------ */
 function updateSidebar() {
-  $$('[data-view]').forEach((btn) => {
-    const active = btn.dataset.view === state.view;
+  $$('.tab[data-route]').forEach((btn) => {
+    const route = btn.dataset.route;
+    const active = route === state.view;
+    btn.classList.toggle('active', active);
     if (active) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
   });
+  const settingsBtn = $('#nav-settings');
+  if (settingsBtn) {
+    if (state.view === 'settings') settingsBtn.setAttribute('aria-current', 'page');
+    else settingsBtn.removeAttribute('aria-current');
+  }
   const pillText = $('#navidrome-pill-text');
   const dot = $('#navidrome-dot');
   const pill = $('#navidrome-pill');
@@ -709,34 +902,66 @@ function updateSidebar() {
       pill.title = shortLabel;
     }
   }
-  const toolsBtn = $('#nav-tools');
-  if (toolsBtn) {
-    toolsBtn.setAttribute('aria-expanded', String(state.drawerOpen));
-    const label = state.drawerOpen ? 'Đóng công cụ bài hát' : 'Mở công cụ bài hát: nghe, đổi tên, sửa metadata';
-    toolsBtn.setAttribute('aria-label', label);
-    toolsBtn.title = state.trackPath ? `Công cụ bài hát · ${(state.trackMap.get(state.trackPath) || {}).title || ''}` : label;
-  }
-  const vault = $('#vault-path');
-  if (vault && state.status) {
-    vault.textContent = state.status.root_directory || 'Kho nhạc';
-    vault.title = state.status.root_directory || '';
-  }
   updateThemeLabel();
+}
+
+function titleForView(view) {
+  if (view === 'quality') return 'Kiểm tra chất lượng · Audio Tools';
+  if (view === 'library') return 'Thư viện · Audio Tools';
+  if (view === 'organize') return 'Sắp xếp · Audio Tools';
+  return 'Cài đặt · Audio Tools';
+}
+
+function currentHash() {
+  if (state.view === 'quality') {
+    return state.qualityFilter && state.qualityFilter !== 'all' ? `#quality/${encodeURIComponent(state.qualityFilter)}` : '#quality';
+  }
+  if (state.view === 'organize') {
+    if (state.organizeMode === 'duplicates') return '#organize/duplicates';
+    return state.organizeFilter && state.organizeFilter !== 'all'
+      ? `#organize/${encodeURIComponent(state.organizeFilter)}` : '#organize';
+  }
+  if (state.view === 'library') {
+    if (state.artistId) return `#artist/${encodeURIComponent(state.artistId)}`;
+    if (state.albumId) return `#album/${encodeURIComponent(state.albumId)}`;
+    if (state.libraryMode === 'artists') return '#library/artists';
+    if (state.libraryMode === 'songs') return '#library/songs';
+    return '#library';
+  }
+  return '#settings';
+}
+
+function syncHash(replace = false) {
+  const next = currentHash();
+  lastRoutedHash = next;
+  if (!next || location.hash === next) return;
+  try {
+    if (replace) history.replaceState({ audioTools: true }, '', next);
+    else history.pushState({ audioTools: true }, '', next);
+  } catch (e) {
+    try { location.hash = next; } catch (err) {}
+  }
 }
 
 function render() {
   updateSidebar();
-  const shell = $('#app-shell');
-  const albumFocus = state.view === 'library' && Boolean(state.albumId);
-  shell.classList.toggle('focus-mode', albumFocus);
-  shell.classList.toggle('drawer-open', Boolean(state.drawerOpen));
-  const drawer = $('#track-drawer');
-  if (drawer) drawer.hidden = !state.drawerOpen;
-  const view = $('#view');
-  if (!view) return;
+  const viewRoot = $('#view');
+  if (!viewRoot) return;
+  const albumFocus = state.view === 'library' && Boolean(state.albumId || state.artistId);
+  viewRoot.classList.add('view', 'active');
+  viewRoot.classList.toggle('album-focus-mode', albumFocus);
+  viewRoot.dataset.view = state.view;
+  const inspector = $('#track-inspector');
+  if (inspector) {
+    inspector.hidden = !state.drawerOpen;
+    inspector.setAttribute('aria-hidden', state.drawerOpen ? 'false' : 'true');
+  }
+  document.body.classList.toggle('inspector-open', Boolean(state.drawerOpen));
+
   if (state.view === 'quality') renderQualityView();
   else if (state.view === 'library') {
     if (state.albumId) renderAlbumView();
+    else if (state.artistId) renderArtistFocusView();
     else renderLibraryView();
   } else if (state.view === 'organize') renderOrganizeView();
   else renderSettingsView();
@@ -750,30 +975,205 @@ function renderFatal(error) {
       <h2>Không tải được ứng dụng</h2>
       <p>${esc(error.message || 'Lỗi không xác định')}</p>
       <p>Kiểm tra kết nối tới máy chủ rồi thử lại.</p>
-      <button class="wt-button wt-primary" type="button" data-action="reload-app">Thử lại</button>
+      <button class="btn primary" type="button" data-action="reload-app">Thử lại</button>
     </div>`;
 }
 
 function setView(view) {
-  state.view = view;
-  state.albumId = null;
-  document.title = view === 'quality' ? 'Kiểm tra chất lượng · Audio Tools'
-    : view === 'library' ? 'Thư viện · Audio Tools'
-      : view === 'organize' ? 'Sắp xếp · Audio Tools' : 'Cài đặt · Audio Tools';
-  if (view === 'quality' && state.job === undefined) {
-    state.job = undefined;
+  navigate(view, { fromNav: true });
+}
+
+function navigate(route, options = {}) {
+  if (route === 'duplicates' || route === 'inbox') {
+    state.view = 'organize';
+    state.organizeMode = 'duplicates';
+  } else {
+    state.view = route === 'settings' ? 'settings' : (['quality', 'organize', 'library'].includes(route) ? route : 'quality');
+  }
+  if (state.view === 'library' && options.fromNav) {
+    state.albumId = null;
+    state.artistId = null;
+    state.libraryMode = 'albums';
+  }
+  if (state.view === 'organize' && options.fromNav) state.organizeMode = 'plan';
+  if (state.view !== 'library') {
+    state.albumId = null;
+    state.artistId = null;
+  }
+  document.title = titleForView(state.view);
+  if (!options.fromHash) syncHash(Boolean(options.replaceHash));
+  if (state.view === 'quality' && state.job === undefined) {
     render();
     loadLatestJob();
   } else {
     render();
   }
-  if (view === 'settings') {
+  if (state.view === 'settings') {
     loadPlaylists();
     loadRecognitionStatus().then(() => {
       if (state.view === 'settings') render();
     });
   }
-  window.scrollTo(0, 0);
+  if (!options.keepScroll) window.scrollTo(0, 0);
+}
+
+function parseLocationHash() {
+  const raw = String(location.hash || '').replace(/^#/, '');
+  if (!raw) return { route: 'quality' };
+  // Legacy form #album=<id>
+  const legacyAlbum = /^album=(.+)$/.exec(raw);
+  if (legacyAlbum) {
+    try { return { route: 'album', arg: decodeURIComponent(legacyAlbum[1]) }; } catch (e) { return { route: 'library' }; }
+  }
+  const parts = raw.split('/');
+  const route = parts[0];
+  let arg = parts.slice(1).join('/');
+  try { arg = decodeURIComponent(arg); } catch (e) {}
+  return { route, arg };
+}
+
+function applyLocationHash(options = {}) {
+  lastRoutedHash = location.hash || '';
+  const parsed = parseLocationHash();
+  const { route, arg } = parsed;
+  if (route === 'quality') {
+    const valid = ['all', 'hires', 'fake', 'lossless', 'lossy', 'review', 'corrupt', 'unchecked'];
+    state.qualityFilter = valid.includes(arg) ? arg : 'all';
+    state.view = 'quality';
+  } else if (route === 'library') {
+    state.view = 'library';
+    state.albumId = null;
+    state.artistId = null;
+    if (arg === 'artists') state.libraryMode = 'artists';
+    else if (arg === 'songs') state.libraryMode = 'songs';
+    else if (arg === 'duplicates') {
+      state.view = 'organize';
+      state.organizeMode = 'duplicates';
+    } else state.libraryMode = 'albums';
+  } else if (route === 'album') {
+    state.view = 'library';
+    state.albumId = arg || null;
+    state.artistId = null;
+    if (state.albumId && !state.albumMap.has(state.albumId)) state.albumId = null;
+  } else if (route === 'artist') {
+    state.view = 'library';
+    state.libraryMode = 'artists';
+    state.albumId = null;
+    state.artistId = arg || null;
+    if (state.artistId && !artistById(state.artistId)) state.artistId = null;
+  } else if (route === 'organize') {
+    state.view = 'organize';
+    state.albumId = null;
+    state.artistId = null;
+    if (arg === 'duplicates') state.organizeMode = 'duplicates';
+    else {
+      state.organizeMode = 'plan';
+      const valid = ['all', 'READY', 'REVIEW', 'CONFLICT', 'UNCHANGED'];
+      state.organizeFilter = valid.includes(arg) ? arg : 'all';
+    }
+  } else if (route === 'duplicates') {
+    state.view = 'organize';
+    state.organizeMode = 'duplicates';
+  } else if (route === 'settings') {
+    state.view = 'settings';
+  } else if (route === 'track') {
+    state.view = 'quality';
+  } else {
+    state.view = 'quality';
+  }
+  document.title = titleForView(state.view);
+  if (!options.keepScroll) window.scrollTo(0, 0);
+  render();
+  if (state.view === 'settings') {
+    loadPlaylists();
+    loadRecognitionStatus().then(() => { if (state.view === 'settings') render(); });
+  }
+  if (state.view === 'quality' && state.job === undefined) loadLatestJob();
+  if (route === 'track' && arg) openTrack(arg);
+}
+
+function pushHistory(title, meta, undoAction = '', undoLabel = 'Hoàn tác', moves = null) {
+  const normalized = Array.isArray(moves)
+    ? moves.filter((move) => move && move.from && move.to).map((move) => ({ from: move.from, to: move.to }))
+    : [];
+  state.historyLog.unshift({
+    title, meta, action: undoAction, label: undoLabel, at: Date.now(),
+    moves: normalized.length ? normalized : undefined,
+  });
+  if (state.historyLog.length > 20) state.historyLog.length = 20;
+  renderHistoryPanel();
+}
+
+function fmtHistoryTime(ms) {
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+}
+
+function renderHistoryPanel() {
+  const body = $('#history-body');
+  if (!body) return;
+  const entries = state.historyLog || [];
+  const logHtml = entries.length
+    ? `<div class="history-section-title">Thao tác gần đây</div>${entries.map((entry) => `
+        <div class="history-item">
+          <div class="history-copy">
+            <strong>${esc(entry.title)}</strong>
+            <span class="muted">${esc(entry.meta)} · ${esc(fmtHistoryTime(entry.at))}</span>
+            ${entry.action ? `<button class="btn small" type="button" data-action="${esc(entry.action)}">${esc(entry.label || 'Hoàn tác')}</button>` : ''}
+          </div>
+        </div>`).join('')}`
+    : '<p class="field-help">Chưa có thao tác nào trong phiên này. Các nút bên dưới khôi phục trực tiếp từ journal trên máy chủ.</p>';
+  body.innerHTML = `
+    ${logHtml}
+    <div class="history-section-title">Khôi phục từ journal</div>
+    <div class="history-item">
+      <div class="history-copy">
+        <strong>Sắp xếp tệp</strong>
+        <span class="muted">Trả tệp đã đổi tên/di chuyển về vị trí trước đó</span>
+        <button class="btn small" type="button" data-action="organize-rollback">Khôi phục vị trí cũ</button>
+      </div>
+    </div>
+    <div class="history-item">
+      <div class="history-copy">
+        <strong>Lưu trữ bài trùng</strong>
+        <span class="muted">Khôi phục bản đã đưa vào _Duplicates_Archive</span>
+        <button class="btn small" type="button" data-action="rollback-dupes">Hoàn tác lưu trữ</button>
+      </div>
+    </div>
+    <div class="history-item">
+      <div class="history-copy">
+        <strong>Tag đã ghi</strong>
+        <span class="muted">Khôi phục metadata gốc từ bản sao lưu SQLite</span>
+        <button class="btn small" type="button" data-action="rollback-all-tags">Khôi phục toàn bộ tag</button>
+      </div>
+    </div>`;
+}
+
+function openPanel(name) {
+  $$('.side-panel').forEach((panel) => {
+    const open = panel.id === `panel-${name}`;
+    panel.classList.toggle('open', open);
+    panel.setAttribute('aria-hidden', open ? 'false' : 'true');
+  });
+  const backdrop = $('#panel-backdrop');
+  if (backdrop) backdrop.classList.add('show');
+  if (name === 'history') renderHistoryPanel();
+}
+
+function closePanels() {
+  $$('.side-panel').forEach((panel) => {
+    panel.classList.remove('open');
+    panel.setAttribute('aria-hidden', 'true');
+  });
+  const backdrop = $('#panel-backdrop');
+  if (backdrop) backdrop.classList.remove('show');
+}
+
+function closeModal() {
+  const modal = $('#modal');
+  if (modal) modal.hidden = true;
+  document.body.style.overflow = '';
 }
 
 /* --------------------------------------------------------------------------
@@ -802,9 +1202,9 @@ function rootPath() {
 
 function qualityFilterChipsHtml(counts) {
   return QUALITY_CARDS.map((card) => `
-    <button type="button" class="chip" data-action="quality-filter" data-filter="${card.key}"
+    <button type="button" class="chip${state.qualityFilter === card.key ? ' active' : ''}" data-action="quality-filter" data-filter="${card.key}"
       aria-pressed="${state.qualityFilter === card.key}" title="${esc(card.sub)}">
-      ${esc(card.label)} <span class="chip-count">${counts[card.key] ?? 0}</span>
+      ${esc(card.label)} <em class="chip-count">${counts[card.key] ?? 0}</em>
     </button>`).join('');
 }
 
@@ -817,26 +1217,18 @@ function renderQualityView() {
   const lib = state.library;
   const stats = (lib && lib.stats) || { quality: {}, total_tracks: 0 };
   const counts = { all: stats.total_tracks || 0, ...(stats.quality || {}) };
-  const active = state.job && isActiveJob(state.job.status);
   const root = rootPath();
   $('#view').innerHTML = `
     <div class="page-head">
       <div>
-        <h1>Kiểm tra chất lượng</h1>
-        <p class="page-sub">Đo phổ, phát hiện upscale/padding bit và phân loại lossless/lossy. Chọn thư mục cần quét hoặc để trống để quét toàn bộ kho.</p>
+        <h1 id="quality-title">Kiểm tra</h1>
+        <p class="page-sub">Đo phổ, phát hiện upscale / padding bit và phân loại lossless / lossy. Kết quả dùng để tham khảo, không thay thế việc nghe thử.</p>
       </div>
     </div>
 
-    <section class="wt-surface scan-panel" aria-labelledby="scan-title">
-      <div class="scan-head">
-        <div class="scan-head-copy">
-          <h2 id="scan-title">Quét chất lượng</h2>
-          <p class="field-help">Kho nhạc: <span class="mono">${esc(root || '—')}</span></p>
-        </div>
-        <span id="scan-status-badge">${state.job ? jobStatusBadge(state.job.status) : '<span class="wt-meta">Chưa có lượt quét</span>'}</span>
-      </div>
-      <div class="scan-bar">
-        <label class="field field-compact">
+    <section class="panel scan-panel" aria-label="Quét chất lượng">
+      <div class="scan-row">
+        <label class="field-inline">
           <span>Chế độ</span>
           <select id="quality-mode">
             <option value="FAST" ${state.qualityMode === 'FAST' ? 'selected' : ''}>FAST — sàng lọc nhanh</option>
@@ -844,43 +1236,51 @@ function renderQualityView() {
             <option value="DEEP" ${state.qualityMode === 'DEEP' ? 'selected' : ''}>DEEP — nhiều cửa sổ phổ hơn</option>
           </select>
         </label>
-        <label class="field field-compact scan-folder-field">
-          <span>Thư mục cần quét</span>
-          <input id="quality-folder" type="text" list="vault-folder-list" value="${esc(state.qualityFolder)}" placeholder="Ví dụ: Downloads hoặc /duong/dan">
+        <label class="field-inline grow">
+          <span>Thư mục</span>
+          <input id="quality-folder" type="text" list="vault-folder-list" value="${esc(state.qualityFolder)}" placeholder="Để trống để quét toàn bộ kho — ví dụ Downloads">
           <datalist id="vault-folder-list">${libraryFolderOptions()}</datalist>
         </label>
-        <label class="field field-compact field-narrow">
+        <label class="field-inline narrow">
           <span>Song song</span>
           <select id="quality-concurrency">
             ${[1, 2, 3, 4].map((n) => `<option value="${n}" ${state.qualityConcurrency === String(n) ? 'selected' : ''}>${n}</option>`).join('')}
           </select>
         </label>
-        <div class="scan-actions">
-          <button class="wt-button wt-primary" type="button" id="quality-start" data-action="start-quality-scan" ${active ? 'disabled' : ''}>
-            ${active ? '<span class="wt-spinner" aria-hidden="true"></span>Đang quét…' : 'Bắt đầu quét'}
-          </button>
-        </div>
+        <button class="btn primary scan-submit" type="button" id="quality-start" data-action="start-quality-scan">
+          <span class="spinner" aria-hidden="true" hidden></span><span class="btn-label">Bắt đầu quét</span>
+        </button>
       </div>
-      <p class="field-help">Nhập đường dẫn tuyệt đối trong kho hoặc đường dẫn tương đối (ví dụ <span class="mono">Downloads</span>); để trống hoặc nhập chính thư mục kho để quét toàn bộ. Quét cả thư mục con. Phạm vi: <strong id="quality-scope-preview">${esc(scanScopeLabel(state.qualityFolder))}</strong></p>
+      <div class="scan-hint">
+        <span>Kho: <code>${esc(root || '—')}</code> · Để trống hoặc nhập thư mục kho để quét toàn bộ; nhập đường dẫn tương đối / tuyệt đối trong kho để giới hạn phạm vi. Phạm vi: <strong id="quality-scope-preview">${esc(scanScopeLabel(state.qualityFolder))}</strong></span>
+        <span class="scan-last" id="scan-status-badge">${state.job ? jobStatusBadge(state.job.status) : '<span class="muted">Chưa có lượt quét</span>'}</span>
+      </div>
       <div id="job-slot"></div>
     </section>
 
-    <section class="quality-results" aria-labelledby="quality-files-title">
-      <div class="result-bar">
-        <div class="chip-row" role="group" aria-label="Lọc chất lượng">${qualityFilterChipsHtml(counts)}</div>
-        <div class="toolbar-group result-tools">
-          <label class="search-box">
-            <span class="sr-only">Tìm bài, nghệ sĩ, album, tệp</span>
+    <section class="panel results-panel" aria-labelledby="quality-files-title">
+      <div class="results-toolbar">
+        <div class="chip-row" id="quality-filters" role="group" aria-label="Lọc kết quả chất lượng">${qualityFilterChipsHtml(counts)}</div>
+        <div class="toolbar-right">
+          <label class="search-field">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.3"></path></svg>
             <input id="quality-search" type="search" value="${esc(state.qualitySearch)}" placeholder="Tìm bài, album, nghệ sĩ…">
           </label>
-          <button type="button" class="wt-button wt-small" data-action="refresh-library" title="Làm mới thư viện">Làm mới</button>
+          <select id="quality-sort" class="select-small" aria-label="Sắp xếp kết quả">
+            <option value="severity" ${state.qualitySort === 'severity' ? 'selected' : ''}>Mức độ</option>
+            <option value="score-asc" ${state.qualitySort === 'score-asc' ? 'selected' : ''}>Điểm thấp → cao</option>
+            <option value="score-desc" ${state.qualitySort === 'score-desc' ? 'selected' : ''}>Điểm cao → thấp</option>
+            <option value="title" ${state.qualitySort === 'title' ? 'selected' : ''}>Tên bài</option>
+          </select>
+          <button type="button" class="btn small" data-action="refresh-library" title="Làm mới thư viện">Làm mới</button>
         </div>
       </div>
-      <div class="row-between result-meta">
-        <h2 id="quality-files-title">Danh sách tệp</h2>
-        <span class="wt-meta" id="quality-table-count"></span>
-      </div>
+      <h2 id="quality-files-title" class="sr-only">Danh sách tệp</h2>
       <div id="quality-table-container"></div>
+      <div class="table-foot">
+        <span class="muted" id="quality-table-count"></span>
+        <span class="muted">Bấm một hàng để mở chi tiết bên phải — danh sách và bộ lọc vẫn giữ nguyên.</span>
+      </div>
     </section>`;
   renderQualityTable();
   renderJobSlot();
@@ -894,26 +1294,27 @@ function qualityJobCardHtml(job) {
   const active = isActiveJob(job.status);
   const resumable = ['INTERRUPTED', 'FAILED', 'CANCELLED'].includes(job.status);
   const exports = job.status === 'COMPLETED' ? `
-      <a class="wt-button wt-small" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=json">JSON</a>
-      <a class="wt-button wt-small" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=jsonl">JSONL</a>
-      <a class="wt-button wt-small" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=csv">CSV</a>` : '';
+      <a class="btn small ghost" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=json">JSON</a>
+      <a class="btn small ghost" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=jsonl">JSONL</a>
+      <a class="btn small ghost" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=csv">CSV</a>` : '';
+  const modeLabel = (job.options && job.options.mode) || state.qualityMode;
+  const scope = scanScopeLabel(job.options && job.options.folder);
   return `
-    <div class="job-strip">
-      <div class="row-between">
-        <div class="row">
-          ${jobStatusBadge(job.status)}
-          <span class="wt-meta">${done}/${total || '?'} tệp · ${job.errors || 0} lỗi${job.message ? ` · ${esc(job.message)}` : ''}</span>
-          <span class="wt-meta">· Phạm vi: ${esc(scanScopeLabel(job.options && job.options.folder))}</span>
-        </div>
-        <div class="row">
-          ${active ? `<button class="wt-button wt-small" type="button" data-action="cancel-job" data-job-id="${esc(job.id)}">Huỷ lượt quét</button>` : ''}
-          ${resumable ? `<button class="wt-button wt-small" type="button" data-action="resume-job" data-job-id="${esc(job.id)}">Tiếp tục quét</button>` : ''}
-          ${exports}
-        </div>
+    <div class="panel job-strip${active ? '' : ' stopped'}" id="scan-banner">
+      <span class="spinner" aria-hidden="true" ${active ? '' : 'hidden'}></span>
+      <div class="job-copy">
+        <strong id="scan-title">${active ? `Đang quét ${esc(modeLabel)} · ${esc(scope)}` : `${esc(JOB_STATUS[job.status] || job.status)} · ${esc(modeLabel)} · ${esc(scope)}`}</strong>
+        <span class="muted" id="scan-meta">${done}/${total || '?'} tệp · ${job.errors || 0} lỗi${job.message ? ` · ${esc(job.message)}` : ''}</span>
       </div>
-      ${total ? `<div class="progress" role="progressbar" aria-label="Tiến độ quét" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
-        <span style="width:${pct}%"></span>
-      </div>` : ''}
+      <div class="job-progress">
+        <div class="progress" role="progressbar" aria-label="Tiến độ quét" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span id="scan-progress-fill" style="width:${pct}%"></span></div>
+        <span class="muted tabular" id="scan-pct">${pct}%</span>
+      </div>
+      <div class="row">
+        ${active ? `<button class="btn small ghost" type="button" data-action="cancel-job" data-job-id="${esc(job.id)}">Dừng</button>` : ''}
+        ${resumable ? `<button class="btn small" type="button" data-action="resume-job" data-job-id="${esc(job.id)}">Tiếp tục quét</button>` : ''}
+        ${exports}
+      </div>
     </div>`;
 }
 
@@ -921,12 +1322,15 @@ function renderJobSlot() {
   const slot = $('#job-slot');
   if (slot) slot.innerHTML = state.job ? qualityJobCardHtml(state.job) : '';
   const statusBadge = $('#scan-status-badge');
-  if (statusBadge) statusBadge.innerHTML = state.job ? jobStatusBadge(state.job.status) : '<span class="wt-meta">Chưa có lượt quét</span>';
+  if (statusBadge) statusBadge.innerHTML = state.job ? jobStatusBadge(state.job.status) : '<span class="muted">Chưa có lượt quét</span>';
   const startBtn = $('#quality-start');
   if (startBtn) {
     const active = state.job && isActiveJob(state.job.status);
     startBtn.disabled = Boolean(active);
-    startBtn.innerHTML = active ? '<span class="wt-spinner" aria-hidden="true"></span>Đang quét…' : 'Bắt đầu quét';
+    const spinner = $('.spinner', startBtn);
+    if (spinner) spinner.hidden = !active;
+    const label = $('.btn-label', startBtn);
+    if (label) label.textContent = active ? 'Đang quét…' : 'Bắt đầu quét';
   }
 }
 
@@ -934,54 +1338,103 @@ function filteredQualityTracks() {
   const tracks = (state.library && state.library.tracks) || [];
   const query = state.qualitySearch.trim().toLowerCase();
   const severity = { corrupt: 0, fake: 1, review: 2, lossy: 3, unchecked: 4, hires: 5, lossless: 6 };
-  return tracks.filter((track) => {
+  const collator = new Intl.Collator('vi', { sensitivity: 'base', numeric: true });
+  const list = tracks.filter((track) => {
     if (!trackMatchesGroup(track, state.qualityFilter)) return false;
     if (!query) return true;
     const haystack = `${track.title} ${track.artist} ${track.album_artist} ${track.album} ${track.filename} ${track.format_label} ${(track.quality && track.quality.label) || ''}`.toLowerCase();
     return haystack.includes(query);
-  }).sort((a, b) => {
-    const ga = severity[trackGroup(a)] ?? 9;
-    const gb = severity[trackGroup(b)] ?? 9;
-    if (ga !== gb) return ga - gb;
-    return `${a.album_artist} ${a.album} ${a.title}`.localeCompare(`${b.album_artist} ${b.album} ${b.title}`, 'vi');
   });
+  const scoreOf = (track) => (track.score == null || Number.isNaN(Number(track.score))) ? null : Number(track.score);
+  const titleOf = (track) => track.title || track.filename || '';
+  if (state.qualitySort === 'score-asc') {
+    list.sort((a, b) => {
+      const sa = scoreOf(a) ?? Number.POSITIVE_INFINITY;
+      const sb = scoreOf(b) ?? Number.POSITIVE_INFINITY;
+      return sa - sb || collator.compare(titleOf(a), titleOf(b));
+    });
+  } else if (state.qualitySort === 'score-desc') {
+    list.sort((a, b) => {
+      const sa = scoreOf(a) ?? Number.NEGATIVE_INFINITY;
+      const sb = scoreOf(b) ?? Number.NEGATIVE_INFINITY;
+      return sb - sa || collator.compare(titleOf(a), titleOf(b));
+    });
+  } else if (state.qualitySort === 'title') {
+    list.sort((a, b) => collator.compare(titleOf(a), titleOf(b))
+      || collator.compare(trackArtistName(a), trackArtistName(b)));
+  } else {
+    list.sort((a, b) => {
+      const ga = severity[trackGroup(a)] ?? 9;
+      const gb = severity[trackGroup(b)] ?? 9;
+      if (ga !== gb) return ga - gb;
+      return collator.compare(`${trackArtistName(a)} ${a.album} ${titleOf(a)}`, `${trackArtistName(b)} ${b.album} ${titleOf(b)}`);
+    });
+  }
+  return list;
 }
 
 function renderQualityTable() {
   const container = $('#quality-table-container');
   if (!container) return;
   const tracks = filteredQualityTracks();
+  const totalTracks = ((state.library && state.library.tracks) || []).length;
   const shown = tracks.slice(0, state.qualityLimit);
   const count = $('#quality-table-count');
-  if (count) count.textContent = `${tracks.length} tệp${tracks.length > shown.length ? ` · đang hiện ${shown.length}` : ''}`;
+  if (count) {
+    const def = QUALITY_CARDS.find((item) => item.key === state.qualityFilter);
+    const suffix = state.qualityFilter === 'all' ? '' : ` · nhóm “${def ? def.label : state.qualityFilter}”`;
+    const searchSuffix = state.qualitySearch.trim() ? ` · khớp “${state.qualitySearch.trim()}”` : '';
+    count.textContent = `Hiển thị ${tracks.length} / ${totalTracks} tệp${suffix}${searchSuffix}${tracks.length > shown.length ? ` · đang hiện ${shown.length}` : ''}`;
+  }
   if (!tracks.length) {
     container.innerHTML = `<div class="empty-state">
       <h3>Không có tệp phù hợp</h3>
-      <p>${state.qualityFilter === 'all' ? 'Kho nhạc trống hoặc chưa có tệp âm thanh.' : 'Không có tệp nào thuộc nhóm này. Hãy chọn nhóm khác hoặc quét kho nhạc.'}</p>
-      <button class="wt-button" type="button" data-action="quality-filter" data-filter="all">Xem tất cả tệp</button>
+      <p>${state.qualityFilter === 'all' && !state.qualitySearch.trim() ? 'Kho nhạc trống hoặc chưa có tệp âm thanh.' : 'Không có tệp nào thuộc nhóm này. Hãy chọn nhóm khác, xóa từ khóa tìm kiếm hoặc quét kho nhạc.'}</p>
+      <button class="btn small" type="button" data-action="quality-filter" data-filter="all">Xem tất cả tệp</button>
     </div>`;
     return;
   }
-  const rows = shown.map((track) => `
-    <tr class="clickable" data-track-path="${esc(track.path)}" tabindex="0" role="button" aria-label="Mở chi tiết ${esc(track.title)}">
+  const rows = shown.map((track) => {
+    const group = trackGroup(track);
+    const tone = groupTone(group);
+    const score = track.score == null || Number.isNaN(Number(track.score)) ? 'N/A' : Math.round(Number(track.score));
+    const scoreWidth = score === 'N/A' ? 0 : Math.max(0, Math.min(100, Number(score)));
+    const summary = (track.quality && track.quality.summary) || SHORT_GROUPS[group] || '';
+    return `<tr class="clickable" data-track-path="${esc(track.path)}" tabindex="0" role="button" aria-label="Mở chi tiết ${esc(track.title)}">
       <td data-label="Bài hát">
-        <div class="cell-content">
-          <span class="cell-title">${esc(track.title)}</span>
-          <span class="cell-sub">${esc(track.artist)} · ${esc(track.album_artist)} — ${esc(track.album)}</span>
+        <div class="song-cell">
+          ${trackCoverHtml(track, { tiny: true })}
+          <div class="song-copy">
+            <span class="song-title">${esc(track.title)}</span>
+            <span class="song-sub">${esc(track.artist)}${track.album ? ` · ${esc(track.album)}` : ''}</span>
+          </div>
         </div>
       </td>
-      <td data-label="Định dạng / tệp"><div class="cell-content"><span class="nowrap">${esc(track.format_label)}</span><span class="cell-sub">${esc(track.filename)}</span></div></td>
-      <td data-label="Điểm" class="num"><div class="cell-content">${track.score == null ? 'N/A' : esc(track.score)}</div></td>
-      <td data-label="Kết quả"><div class="cell-content">${qualityBadge(track.quality)}${track.quality && track.quality.summary ? `<span class="cell-sub">${esc(track.quality.summary)}</span>` : ''}</div></td>
-    </tr>`).join('');
+      <td data-label="Định dạng / tệp">
+        <div class="format-cell"><span class="format-main">${esc(track.format_label)}</span><span class="format-sub">${esc(track.filename)}</span></div>
+      </td>
+      <td data-label="Điểm" class="num">
+        <div class="score-cell">
+          <span class="score-num">${esc(score)}</span>
+          <div class="score-bar" style="--w:${scoreWidth}%;--tone:var(--${tone})" aria-hidden="true"><span></span></div>
+        </div>
+      </td>
+      <td data-label="Kết quả">
+        <div class="verdict-cell">
+          ${qualityBadge(track.quality)}
+          ${summary ? `<span class="verdict-reason">${esc(summary)}</span>` : ''}
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
   container.innerHTML = `
-    <div class="wt-surface table-wrap">
-      <table class="data-table responsive-table">
+    <div class="table-wrap">
+      <table class="data-table quality-table">
         <thead><tr><th scope="col">Bài hát</th><th scope="col">Định dạng / tệp</th><th scope="col" class="num">Điểm</th><th scope="col">Kết quả</th></tr></thead>
-        <tbody>${rows}</tbody>
+        <tbody id="quality-rows">${rows}</tbody>
       </table>
     </div>
-    ${tracks.length > shown.length ? `<div class="row lazy-more" data-lazy-more><button class="wt-button" type="button" data-action="load-more-quality">Hiển thị thêm ${Math.min(100, tracks.length - shown.length)} tệp</button><span class="wt-meta">Còn ${tracks.length - shown.length} tệp</span></div>` : ''}`;
+    ${tracks.length > shown.length ? `<div class="row lazy-more" data-lazy-more><button class="btn small" type="button" data-action="load-more-quality">Hiển thị thêm ${Math.min(100, tracks.length - shown.length)} tệp</button><span class="muted">Còn ${tracks.length - shown.length} tệp</span></div>` : ''}`;
   observeLazyMore();
 }
 
@@ -1016,106 +1469,14 @@ function filteredUnassignedTracks() {
     && (!query || libraryTrackHaystack(track).includes(query)));
 }
 
-function unassignedTracksHtml(tracks) {
-  if (!tracks.length) return '';
-  const shown = tracks.slice(0, state.libraryUnassignedLimit);
-  const filtered = Boolean(state.librarySearch.trim()) || state.libraryFilter !== 'all';
-  const missingHtml = (track) => {
-    const flags = [];
-    if (track.has_title_tag === false) flags.push('<span class="badge tone-warn">Thiếu tên bài</span>');
-    if (track.has_artist_tag === false) flags.push('<span class="badge tone-warn">Thiếu nghệ sĩ</span>');
-    return flags.join('');
-  };
-  return `<section class="unassigned-section" aria-labelledby="unassigned-tracks-title">
-    <div>
-      <h3 id="unassigned-tracks-title">${filtered ? 'Tệp chưa gắn album phù hợp' : 'Chưa gắn album — thiếu metadata'} <span class="wt-meta">(${tracks.length} tệp)</span></h3>
-      <p class="field-help">Các tệp thiếu tên bài hoặc nghệ sĩ/album không được gom thành album ảo “Singles”. Bấm một tệp để mở sidebar công cụ: nghe thử, sửa metadata hoặc đổi tên.</p>
-    </div>
-    <div class="unassigned-list">
-      ${shown.map((track) => `<button type="button" class="unassigned-row" data-action="open-track" data-track-path="${esc(track.path)}">
-        <span class="unassigned-copy">
-          <span class="cell-title">${esc(track.title || track.filename)}</span>
-          <span class="cell-sub">${esc(track.artist || 'Chưa rõ nghệ sĩ')}${track.album ? ` · ${esc(track.album)}` : ''} · <span class="mono">${esc(track.path)}</span></span>
-          <span class="badge-row">${missingHtml(track)}</span>
-        </span>
-        <span class="unassigned-side">
-          <span class="wt-meta">${esc(track.format_label)}</span>
-          ${qualityBadge(track.quality)}
-          <span class="wt-meta">Mở công cụ →</span>
-        </span>
-      </button>`).join('')}
-    </div>
-    ${tracks.length > shown.length ? `<div class="row lazy-more" data-lazy-more>
-      <button type="button" class="wt-button wt-small" data-action="show-more-unassigned">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.unassigned, tracks.length - shown.length)} tệp</button>
-      <span class="wt-meta">Còn ${tracks.length - shown.length} tệp — dùng tìm kiếm để thu hẹp.</span>
-    </div>` : ''}
-  </section>`;
-}
-
-function libraryFilterChipsHtml() {
-  const stats = (state.library && state.library.stats) || { quality: {}, total_tracks: 0 };
-  const counts = { all: stats.total_tracks || 0, ...(stats.quality || {}) };
-  const keys = ['all', 'hires', 'fake', 'lossless', 'lossy', 'review', 'corrupt', 'unchecked'];
-  return keys.map((key) => {
-    const card = QUALITY_CARDS.find((c) => c.key === key);
-    return `<button type="button" class="chip" data-action="library-filter" data-filter="${key}" aria-pressed="${state.libraryFilter === key}">
-      ${esc(card ? card.label : key)} <span class="chip-count">${counts[key] ?? 0}</span>
-    </button>`;
-  }).join('');
-}
-
-function renderLibraryView() {
-  const lib = state.library;
-  const stats = (lib && lib.stats) || { total_albums: 0, total_tracks: 0, total_bytes: 0 };
-  const modeButtons = `
-    <div class="segmented" role="group" aria-label="Chế độ xem thư viện">
-      <button type="button" data-action="set-library-mode" data-mode="albums" aria-pressed="${state.libraryMode === 'albums'}">Album</button>
-      <button type="button" data-action="set-library-mode" data-mode="songs" aria-pressed="${state.libraryMode === 'songs'}">Bài hát</button>
-      <button type="button" data-action="set-library-mode" data-mode="duplicates" aria-pressed="${state.libraryMode === 'duplicates'}">Bài trùng</button>
-    </div>`;
-  const subtitle = state.libraryMode === 'duplicates'
-    ? 'Kiểm tra trùng byte, trùng tên và trùng metadata. Lưu trữ chỉ áp dụng cho bản trùng từng byte và có thể hoàn tác.'
-    : state.libraryMode === 'songs'
-      ? `${stats.total_tracks} tệp · ${fmtBytes(stats.total_bytes)}. Mọi tệp theo Artist — Album — Bài hát; sắp xếp A → Z, Z → A hoặc Mới thêm.`
-      : `${stats.total_albums} album · ${stats.total_tracks} bài · ${fmtBytes(stats.total_bytes)}. Album được gom theo album artist.`;
-  $('#view').innerHTML = `
-    <div class="page-head">
-      <div>
-        <h1>${state.libraryMode === 'duplicates' ? 'Bài trùng' : 'Thư viện'}</h1>
-        <p class="page-sub">${esc(subtitle)}</p>
-      </div>
-      <div class="page-actions">
-        ${modeButtons}
-        <button type="button" class="wt-button" data-action="refresh-library">Làm mới</button>
-      </div>
-    </div>
-    ${state.libraryMode === 'duplicates' ? renderDuplicatesView() : `
-      <div class="toolbar">
-        <label class="field search-input">
-          <span class="wt-meta">Tìm album, bài hát, nghệ sĩ</span>
-          <input id="library-search" type="search" value="${esc(state.librarySearch)}" placeholder="Tìm trong thư viện…">
-        </label>
-        ${state.libraryMode === 'songs' ? `<div class="library-sort">
-          <span class="wt-meta">Sắp xếp</span>
-          <div class="segmented" role="group" aria-label="Sắp xếp danh sách bài hát">
-            <button type="button" data-action="library-sort" data-sort="az" aria-pressed="${state.librarySort === 'az'}">A → Z</button>
-            <button type="button" data-action="library-sort" data-sort="za" aria-pressed="${state.librarySort === 'za'}">Z → A</button>
-            <button type="button" data-action="library-sort" data-sort="recent" aria-pressed="${state.librarySort === 'recent'}">Mới thêm</button>
-          </div>
-        </div>` : ''}
-      </div>
-      <div class="chip-row" role="group" aria-label="Lọc chất lượng">${libraryFilterChipsHtml()}</div>
-      <div class="row-between">
-        <span class="wt-meta" id="library-count"></span>
-      </div>
-      <div id="${state.libraryMode === 'songs' ? 'library-songs-container' : 'library-grid-container'}"></div>`}`;
-  if (state.libraryMode === 'duplicates') {
-    observeLazyMore();
-    return;
-  }
-  if (state.libraryMode === 'songs') renderLibrarySongs();
-  else renderLibraryGrid();
-  observeLazyMore();
+function filteredArtists() {
+  const query = state.librarySearch.trim().toLowerCase();
+  return getArtists().filter((artist) => artist.tracks.some((track) => {
+    if (!trackMatchesGroup(track, state.libraryFilter)) return false;
+    if (!query) return true;
+    const hay = `${artist.name} ${artist.albums.map((album) => album.album).join(' ')} ${artist.tracks.map((item) => item.title).join(' ')} ${libraryTrackHaystack(track)}`.toLowerCase();
+    return hay.includes(query);
+  }));
 }
 
 function fmtTrackDate(ns) {
@@ -1155,103 +1516,261 @@ function sortLibraryTracks(tracks) {
   return list;
 }
 
-function renderLibrarySongs() {
-  const container = $('#library-songs-container');
+function galleryTrackRowHtml(track, playAttr, playValue, opts = {}) {
+  const p = state.player;
+  const active = Boolean(p.track && p.track.path === track.path);
+  const playing = active && p.playing;
+  const group = trackGroup(track);
+  const tone = groupTone(group);
+  const indexHtml = opts.index != null
+    ? `<span class="track-index muted tabular">${esc(String(opts.index).padStart(2, '0'))}</span>` : '';
+  const cover = opts.cover ? trackCoverHtml(track, { tiny: true }) : '';
+  const albumBit = opts.showAlbum && track.album ? ` · ${esc(track.album)}` : '';
+  const missing = [];
+  if (track.has_title_tag === false) missing.push('Thiếu tên bài');
+  if (track.has_artist_tag === false) missing.push('Thiếu nghệ sĩ');
+  const sub = `${esc(trackArtistName(track))}${albumBit} · ${esc(track.format_label)}${missing.length ? ` · ${esc(missing.join(' · '))}` : ''}`;
+  return `<div class="gallery-track${active ? ' is-current' : ''}${playing ? ' is-playing' : ''}" ${playAttr}="${esc(playValue)}" tabindex="0" role="button" aria-label="Phát ${esc(track.title)}">
+    <button class="row-play-btn" type="button" ${playAttr}="${esc(playValue)}" aria-label="${playing ? 'Tạm dừng' : 'Phát'} ${esc(track.title)}">${playing ? ICONS.pause : ICONS.play}</button>
+    ${indexHtml}
+    ${cover}
+    <div class="gallery-track-copy">
+      <span class="gallery-track-title">${esc(track.title)}</span>
+      <span class="gallery-track-sub">${sub}</span>
+    </div>
+    <span class="gallery-track-flag"><span class="q-dot" style="--tone:var(--${tone})" aria-hidden="true"></span>${esc(groupShortLabel(group))}</span>
+    <span class="track-duration muted tabular">${esc(track.duration ? fmtDuration(track.duration) : '—')}</span>
+    <button class="icon-btn row-more" type="button" data-open-track="${esc(track.path)}" data-action="open-track" data-track-path="${esc(track.path)}" aria-label="Chi tiết kỹ thuật của ${esc(track.title)}" title="Chi tiết kỹ thuật">${ICONS.more}</button>
+  </div>`;
+}
+
+function renderUnassignedSection() {
+  const container = $('#library-unassigned');
   if (!container) return;
-  const sorted = sortLibraryTracks(filteredLibraryTracks());
-  const count = $('#library-count');
-  if (count) {
-    count.textContent = `${sorted.length} tệp · đang hiển thị ${Math.min(sorted.length, state.libraryListLimit)}`;
-  }
-  if (!sorted.length) {
-    container.innerHTML = `<div class="empty-state">
-      <h3>Không có bài phù hợp</h3>
-      <p>Thử xoá bộ lọc hoặc từ khoá tìm kiếm, hoặc làm mới thư viện nếu vừa thay đổi tệp.</p>
-    </div>`;
-    observeLazyMore();
+  const tracks = filteredUnassignedTracks();
+  if (!tracks.length) {
+    container.hidden = true;
+    container.innerHTML = '';
     return;
   }
-  const shown = sorted.slice(0, state.libraryListLimit);
-  const missingBadges = (track) => {
-    const badges = [];
-    if (track.has_title_tag === false) badges.push('<span class="badge tone-warn">Thiếu tên bài</span>');
-    if (track.has_artist_tag === false) badges.push('<span class="badge tone-warn">Thiếu nghệ sĩ</span>');
-    return badges.join('');
+  container.hidden = false;
+  const shown = tracks.slice(0, state.libraryUnassignedLimit);
+  const filtered = Boolean(state.librarySearch.trim()) || state.libraryFilter !== 'all';
+  const missingHtml = (track) => {
+    const flags = [];
+    if (track.has_title_tag === false) flags.push('<span class="badge tone-warn">Thiếu tên bài</span>');
+    if (track.has_artist_tag === false) flags.push('<span class="badge tone-warn">Thiếu nghệ sĩ</span>');
+    return flags.join('');
   };
-  container.innerHTML = `
-    <div class="wt-surface table-wrap">
-      <table class="data-table responsive-table library-songs-table">
-        <thead><tr>
-          <th scope="col">Nghệ sĩ</th>
-          <th scope="col">Album</th>
-          <th scope="col">Bài hát</th>
-          <th scope="col">Định dạng</th>
-          <th scope="col">Chất lượng</th>
-          <th scope="col">Thêm</th>
-        </tr></thead>
-        <tbody>
-          ${shown.map((track) => `<tr class="clickable" data-track-path="${esc(track.path)}" tabindex="0" role="button" aria-label="Mở công cụ cho ${esc(track.title || track.filename)}">
-            <td data-label="Nghệ sĩ"><div class="cell-content">
-              <span class="cell-title">${esc(track.artist || 'Chưa rõ nghệ sĩ')}</span>
-              ${track.album_artist && track.album_artist !== track.artist ? `<span class="cell-sub">${esc(track.album_artist)}</span>` : ''}
-            </div></td>
-            <td data-label="Album"><div class="cell-content">
-              <span>${esc(track.album || 'Chưa gắn album')}</span>
-              ${track.year ? `<span class="cell-sub">${esc(track.year)}</span>` : ''}
-            </div></td>
-            <td data-label="Bài hát"><div class="cell-content">
-              <span class="cell-title">${esc(track.title || track.filename)}</span>
-              <span class="cell-sub mono">${esc(track.filename)}</span>
-              ${(!track.has_title_tag || !track.has_artist_tag) ? `<span class="badge-row library-badge-row">${missingBadges(track)}</span>` : ''}
-            </div></td>
-            <td data-label="Định dạng"><div class="cell-content nowrap">${esc(track.format_label)}</div></td>
-            <td data-label="Chất lượng"><div class="cell-content">${qualityBadge(track.quality)}</div></td>
-            <td data-label="Thêm"><div class="cell-content nowrap wt-meta">${fmtTrackDate(track.mtime_ns)}</div></td>
-          </tr>`).join('')}
-        </tbody>
-      </table>
+  container.innerHTML = `<section class="unassigned-section" aria-labelledby="unassigned-tracks-title">
+    <div class="row-between">
+      <div>
+        <h3 id="unassigned-tracks-title">${filtered ? 'Tệp chưa gắn album phù hợp' : 'Chưa gắn album — thiếu metadata'} <span class="wt-meta">(${tracks.length} tệp)</span></h3>
+        <p class="field-help">Tệp thiếu tên bài hoặc nghệ sĩ/album không bị gom thành album ảo. Bấm một tệp để mở chi tiết: nghe thử, sửa metadata hoặc đổi tên.</p>
+      </div>
     </div>
-    ${sorted.length > shown.length ? `<div class="row library-more lazy-more" data-lazy-more>
-      <button type="button" class="wt-button" data-action="show-more-library-songs">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.songs, sorted.length - shown.length)} tệp</button>
-      <span class="wt-meta">Còn ${sorted.length - shown.length} tệp — dùng tìm kiếm để thu hẹp.</span>
-    </div>` : ''}`;
+    <div class="unassigned-list">
+      ${shown.map((track) => `<button type="button" class="unassigned-row" data-action="open-track" data-track-path="${esc(track.path)}">
+        <span class="unassigned-copy">
+          <span class="cell-title">${esc(track.title || track.filename)}</span>
+          <span class="cell-sub">${esc(track.artist || 'Chưa rõ nghệ sĩ')}${track.album ? ` · ${esc(track.album)}` : ''} · <span class="mono">${esc(track.path)}</span></span>
+          <span class="badge-row">${missingHtml(track)}</span>
+        </span>
+        <span class="unassigned-side">
+          <span class="wt-meta">${esc(track.format_label)}</span>
+          ${qualityBadge(track.quality)}
+          <span class="wt-meta">Chi tiết →</span>
+        </span>
+      </button>`).join('')}
+    </div>
+    ${tracks.length > shown.length ? `<div class="row lazy-more" data-lazy-more>
+      <button type="button" class="btn small" data-action="show-more-unassigned">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.unassigned, tracks.length - shown.length)} tệp</button>
+      <span class="muted">Còn ${tracks.length - shown.length} tệp — dùng tìm kiếm để thu hẹp.</span>
+    </div>` : ''}
+  </section>`;
+}
+
+function renderAlbumGrid() {
+  const grid = $('#album-grid');
+  if (!grid) return;
+  const albums = filteredAlbums();
+  const unassigned = filteredUnassignedTracks();
+  const shown = albums.slice(0, state.libraryAlbumLimit);
+  const remaining = albums.length - shown.length;
+  const caption = $('#library-caption');
+  if (caption) {
+    const tracksCount = albums.reduce((sum, album) => sum + (album.track_count || 0), 0);
+    caption.textContent = `${albums.length} album · ${tracksCount} bài${unassigned.length ? ` · ${unassigned.length} tệp chưa gắn album` : ''}`;
+  }
+  if (!shown.length) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">
+      <h3>Không có album phù hợp</h3>
+      <p>Thử xóa bộ lọc hoặc từ khóa tìm kiếm, hoặc làm mới thư viện nếu vừa thay đổi tệp.</p>
+    </div>`;
+  } else {
+    grid.innerHTML = shown.map((album) => {
+      const summary = albumSummary(album);
+      return `<article class="album-card">
+        <div class="album-cover-wrap">
+          <button class="album-open-btn" type="button" data-action="open-album" data-album="${esc(album.id)}" data-album-card="${esc(album.id)}" aria-label="Mở album ${esc(album.album)} của ${esc(album.album_artist)}">
+            ${coverHtml(album)}
+          </button>
+          <button class="play-fab" type="button" data-play-album="${esc(album.id)}" aria-label="Phát album ${esc(album.album)}" title="Phát album">${ICONS.play}</button>
+        </div>
+        <div class="album-info">
+          <button class="album-title-btn" type="button" data-action="open-album" data-album="${esc(album.id)}" data-album-card="${esc(album.id)}"><strong>${esc(album.album)}</strong></button>
+          <span class="album-meta">${esc(album.album_artist)}${album.year ? ` · ${esc(album.year)}` : ''}</span>
+          <span class="album-meta album-status-line"><span class="q-dot" style="--tone:var(--${summary.tone})" aria-hidden="true"></span>${album.track_count} bài · ${esc(summary.label)}</span>
+        </div>
+      </article>`;
+    }).join('');
+  }
+  const more = $('#library-more');
+  if (more) {
+    more.innerHTML = remaining > 0 ? `<div class="row lazy-more" data-lazy-more>
+      <button type="button" class="btn small" data-action="show-more-library-albums">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.albums, remaining)} album</button>
+      <span class="muted">Còn ${remaining} album</span>
+    </div>` : '';
+  }
+  renderUnassignedSection();
   observeLazyMore();
 }
 
-function renderLibraryGrid() {
-  const container = $('#library-grid-container');
-  if (!container) return;
-  const albums = filteredAlbums();
-  const unassigned = filteredUnassignedTracks();
-  const shownAlbums = albums.slice(0, state.libraryAlbumLimit);
-  const albumsRemaining = albums.length - shownAlbums.length;
-  const count = $('#library-count');
-  if (count) count.textContent = `${albums.length} album${unassigned.length ? ` · ${unassigned.length} tệp chưa gắn album` : ''}`;
-  const albumsGrid = shownAlbums.length ? `<div class="album-grid">${shownAlbums.map((album) => `
-    <button type="button" class="album-card" data-action="open-album" data-album="${esc(album.id)}">
-      ${coverHtml(album)}
-      <span class="album-copy">
-        <strong>${esc(album.album)}</strong>
-        <span class="album-meta">${esc(album.album_artist)}${album.year ? ` · ${esc(album.year)}` : ''}</span>
-        <span class="album-meta">${album.track_count} bài</span>
-        <span class="badge-row">
-          <span class="badge tone-info">${esc(formatSummary(album))}</span>
-          ${albumQualityBadges(album)}
-        </span>
-      </span>
-    </button>`).join('')}</div>` : '';
-  const albumsMore = albumsRemaining > 0 ? `<div class="row lazy-more" data-lazy-more>
-    <button type="button" class="wt-button" data-action="show-more-library-albums">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.albums, albumsRemaining)} album</button>
-    <span class="wt-meta">Còn ${albumsRemaining} album</span>
-  </div>` : '';
-  const albumsHtml = albums.length ? `${albumsGrid}${albumsMore}` : (unassigned.length
-    ? '<div class="notice info"><span>Không có album phù hợp. Các tệp chưa gắn album khớp tìm kiếm nằm bên dưới.</span></div>'
-    : `<div class="empty-state">
-      <h3>Không có album phù hợp</h3>
-      <p>Thử xoá bộ lọc hoặc từ khoá tìm kiếm, hoặc làm mới thư viện nếu vừa thay đổi tệp.</p>
-    </div>`);
-  container.innerHTML = `${albumsHtml}${unassignedTracksHtml(unassigned)}`;
+function renderArtistsGrid() {
+  const grid = $('#artists-grid');
+  if (!grid) return;
+  const artists = filteredArtists();
+  const caption = $('#library-caption');
+  if (caption) {
+    const total = artists.reduce((sum, artist) => sum + artist.tracks.length, 0);
+    caption.textContent = `${artists.length} nghệ sĩ · ${total} bài`;
+  }
+  if (!artists.length) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">
+      <h3>Không có nghệ sĩ phù hợp</h3>
+      <p>Thử xóa bộ lọc hoặc từ khóa tìm kiếm.</p>
+    </div>`;
+    return;
+  }
+  grid.innerHTML = artists.map((artist) => {
+    const art = artClass(artist.name);
+    const img = artist.coverTrack
+      ? `<img src="/api/cover?filepath=${encodeURIComponent(artist.coverTrack)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`
+      : '';
+    return `<article class="album-card artist-card">
+      <div class="album-cover-wrap">
+        <button class="album-open-btn" type="button" data-action="open-artist" data-artist="${esc(artist.id)}" data-artist-card="${esc(artist.id)}" aria-label="Mở nghệ sĩ ${esc(artist.name)}">
+          <span class="cover artist-cover ${art}" aria-hidden="true"><span class="cover-glyph">${esc(initials(artist.name))}</span>${img}</span>
+        </button>
+        <button class="play-fab" type="button" data-play-artist="${esc(artist.id)}" aria-label="Phát nhạc của ${esc(artist.name)}" title="Phát tất cả">${ICONS.play}</button>
+      </div>
+      <div class="album-info">
+        <button class="album-title-btn" type="button" data-action="open-artist" data-artist="${esc(artist.id)}" data-artist-card="${esc(artist.id)}"><strong>${esc(artist.name)}</strong></button>
+        <span class="album-meta">${artist.albums.length ? `${artist.albums.length} album · ` : ''}${artist.tracks.length} bài</span>
+      </div>
+    </article>`;
+  }).join('');
   observeLazyMore();
+}
+
+function renderLibrarySongs() {
+  const container = $('#songs-list');
+  if (!container) return;
+  const sorted = sortLibraryTracks(filteredLibraryTracks());
+  state.songListQueue = sorted;
+  const shown = sorted.slice(0, state.libraryListLimit);
+  const caption = $('#library-caption');
+  if (caption) {
+    caption.textContent = `${sorted.length} tệp${sorted.length > shown.length ? ` · đang hiển thị ${shown.length}` : ''}`;
+  }
+  if (!sorted.length) {
+    container.innerHTML = `<div class="track-list-empty muted">Không có bài hát phù hợp. Thử xóa bộ lọc hoặc từ khóa tìm kiếm.</div>`;
+  } else {
+    container.innerHTML = shown.map((track) => galleryTrackRowHtml(track, 'data-play-song', track.path, { cover: true, showAlbum: true })).join('');
+  }
+  const more = $('#library-more');
+  if (more) {
+    const remaining = sorted.length - shown.length;
+    more.innerHTML = remaining > 0 ? `<div class="row lazy-more" data-lazy-more>
+      <button type="button" class="btn small" data-action="show-more-library-songs">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.songs, remaining)} tệp</button>
+      <span class="muted">Còn ${remaining} tệp — dùng tìm kiếm để thu hẹp.</span>
+    </div>` : '';
+  }
+  observeLazyMore();
+}
+
+function renderLibraryContent() {
+  const mode = state.libraryMode === 'artists' ? 'artists' : state.libraryMode === 'songs' ? 'songs' : 'albums';
+  const grid = $('#album-grid');
+  const artistsGrid = $('#artists-grid');
+  const songsPanel = $('#songs-panel');
+  const unassigned = $('#library-unassigned');
+  if (grid) grid.hidden = mode !== 'albums';
+  if (artistsGrid) artistsGrid.hidden = mode !== 'artists';
+  if (songsPanel) songsPanel.hidden = mode !== 'songs';
+  if (unassigned && mode !== 'albums') unassigned.hidden = true;
+  $$('[data-library-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.libraryMode === mode);
+    btn.setAttribute('aria-pressed', String(btn.dataset.libraryMode === mode));
+  });
+  const search = $('#library-search');
+  if (search) {
+    search.placeholder = mode === 'artists' ? 'Tìm nghệ sĩ, album, bài hát…' : mode === 'songs' ? 'Tìm bài hát, nghệ sĩ, album…' : 'Tìm album, nghệ sĩ, bài hát…';
+    if (search.value !== state.librarySearch) search.value = state.librarySearch;
+  }
+  const filter = $('#library-filter');
+  if (filter && filter.value !== state.libraryFilter) filter.value = state.libraryFilter;
+  const sort = $('#library-sort-select');
+  if (sort && sort.value !== state.librarySort) sort.value = state.librarySort;
+  if (mode === 'albums') renderAlbumGrid();
+  else if (mode === 'artists') renderArtistsGrid();
+  else renderLibrarySongs();
+  updatePlayIndicators();
+}
+
+function renderLibraryView() {
+  const mode = state.libraryMode === 'artists' ? 'artists' : state.libraryMode === 'songs' ? 'songs' : 'albums';
+  $('#view').innerHTML = `
+    <div class="page-head">
+      <div>
+        <h1 id="library-title">Thư viện</h1>
+        <p class="page-sub">Lọc theo album, nghệ sĩ hoặc bài hát — bấm phát để nghe ngay.</p>
+      </div>
+      <div class="page-actions">
+        <div class="segmented" role="group" aria-label="Lọc thư viện">
+          <button type="button" class="${mode === 'albums' ? 'active' : ''}" data-action="set-library-mode" data-library-mode="albums" data-mode="albums" aria-pressed="${mode === 'albums'}">Album</button>
+          <button type="button" class="${mode === 'artists' ? 'active' : ''}" data-action="set-library-mode" data-library-mode="artists" data-mode="artists" aria-pressed="${mode === 'artists'}">Nghệ sĩ</button>
+          <button type="button" class="${mode === 'songs' ? 'active' : ''}" data-action="set-library-mode" data-library-mode="songs" data-mode="songs" aria-pressed="${mode === 'songs'}">Bài hát</button>
+        </div>
+      </div>
+    </div>
+    <div class="library-browser" id="library-browser">
+      <div class="toolbar-row" id="library-toolbar">
+        <label class="search-field">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.3"></path></svg>
+          <input id="library-search" type="search" value="${esc(state.librarySearch)}" placeholder="Tìm album, nghệ sĩ, bài hát…">
+        </label>
+        <div class="toolbar-right">
+          <select id="library-filter" class="field-select-inline" aria-label="Lọc theo chất lượng">
+            ${QUALITY_CARDS.map((card) => `<option value="${card.key}" ${state.libraryFilter === card.key ? 'selected' : ''}>${esc(card.key === 'all' ? 'Tất cả chất lượng' : card.label)}</option>`).join('')}
+          </select>
+          <select id="library-sort-select" class="field-select-inline" aria-label="Sắp xếp danh sách bài hát" ${mode === 'songs' ? '' : 'hidden'}>
+            <option value="az" ${state.librarySort === 'az' ? 'selected' : ''}>A → Z</option>
+            <option value="za" ${state.librarySort === 'za' ? 'selected' : ''}>Z → A</option>
+            <option value="recent" ${state.librarySort === 'recent' ? 'selected' : ''}>Mới thêm</option>
+          </select>
+          <span class="muted" id="library-caption"></span>
+        </div>
+      </div>
+      <div class="album-grid" id="album-grid" ${mode === 'albums' ? '' : 'hidden'}></div>
+      <div class="panel track-list-panel" id="songs-panel" ${mode === 'songs' ? '' : 'hidden'}>
+        <div class="track-list" id="songs-list"></div>
+      </div>
+      <div class="album-grid" id="artists-grid" ${mode === 'artists' ? '' : 'hidden'}></div>
+      <div id="library-unassigned" hidden></div>
+    </div>
+    <div id="library-more"></div>`;
+  renderLibraryContent();
 }
 
 const DUPLICATE_DECISION_LABELS = {
@@ -1290,44 +1809,61 @@ function duplicateFileRowHtml(file, group, showReason = true) {
   const keeper = group.review_keeper || '';
   const recommended = duplicateRecommendedPath(group);
   const badges = [];
-  if (keeper && keeper === entry.path) badges.push('<span class="badge tone-ok">Đang chọn giữ</span>');
+  if (keeper && keeper === entry.path) badges.push('<span class="badge tone-good">Đang chọn giữ</span>');
   else if (!keeper && recommended === entry.path) badges.push('<span class="badge tone-muted">Đề xuất giữ</span>');
   const metaBits = [];
-  if (track) metaBits.push(`${track.title} · ${track.artist}`);
   if (entry.specs) metaBits.push(entry.specs);
   if (entry.size_mb != null) metaBits.push(`${entry.size_mb} MB`);
+  if (track && track.duration) metaBits.push(fmtDuration(track.duration));
   if (entry.acoustic_match_pct != null) metaBits.push(`khớp âm học ${entry.acoustic_match_pct}%`);
-  return `<button type="button" class="duplicate-file duplicate-file-button" data-action="open-track" data-track-path="${esc(entry.path)}">
-    <span class="duplicate-file-copy">
-      <span class="mono">${esc(entry.path)}</span>
-      ${metaBits.length ? `<span class="wt-meta duplicate-file-sub">${esc(metaBits.join(' · '))}</span>` : ''}
-      ${showReason && entry.reason ? `<span class="wt-meta duplicate-file-sub">${esc(entry.reason)}</span>` : ''}
+  const title = track ? track.title : entry.filename;
+  const artistLine = track ? `${trackArtistName(track)}${track.album ? ` · ${track.album}` : ''}` : '';
+  return `<button type="button" class="dup-file-row" data-action="open-track" data-track-path="${esc(entry.path)}">
+    <span class="file-copy">
+      <strong>${esc(title)}${artistLine ? ` — ${esc(artistLine)}` : ''}</strong>
+      <span class="muted mono">${esc(entry.path)}</span>
+      ${metaBits.length ? `<span class="muted">${esc(metaBits.join(' · '))}</span>` : ''}
+      ${showReason && entry.reason ? `<span class="muted">${esc(entry.reason)}</span>` : ''}
     </span>
     <span class="badge-row">${badges.join('')}<span class="badge tone-info">Nghe &amp; sửa</span></span>
   </button>`;
 }
 
 function renderDuplicatesView() {
+  const toolbar = (compact = false) => {
+    const dup = state.duplicates || {};
+    const tabs = [
+      ['byte', 'Trùng byte', dup.byte_duplicates_count || 0],
+      ['name', 'Trùng tên', dup.name_duplicates_count || 0],
+      ['meta', 'Trùng metadata', dup.meta_duplicates_count || 0],
+    ];
+    const tabHtml = tabs.map(([key, label, n]) => `<button type="button" class="chip${state.duplicatesTab === key ? ' active' : ''}" data-action="duplicates-tab" data-tab="${key}" aria-pressed="${state.duplicatesTab === key}">${label} <em class="chip-count">${n}</em></button>`).join('');
+    return `<div class="dup-tabs" id="duplicate-tabs" role="group" aria-label="Loại trùng lặp">
+      ${tabHtml}
+      <span class="dup-note muted">Bấm một tệp để nghe thử, chọn bản giữ và sửa metadata ở bảng chi tiết.</span>
+      <div class="dup-actions">
+        <button type="button" class="btn small" data-action="load-duplicates">${compact ? 'Quét lại' : 'Quét bài trùng'}</button>
+        <button type="button" class="btn small ghost" data-action="rollback-dupes">Hoàn tác lưu trữ</button>
+      </div>
+    </div>`;
+  };
   if (state.duplicatesLoading && !state.duplicates) {
-    return '<div class="empty-state"><span class="wt-spinner" aria-hidden="true"></span><p>Đang quét bài trùng…</p></div>';
+    return `<div class="empty-state"><span class="spinner" aria-hidden="true"></span><p>Đang quét bài trùng…</p></div>`;
   }
   if (state.duplicatesError) {
     return `<div class="empty-state danger"><h3>Không quét được bài trùng</h3><p>${esc(state.duplicatesError)}</p>
-      <button type="button" class="wt-button" data-action="load-duplicates">Thử lại</button></div>`;
+      <button type="button" class="btn" data-action="load-duplicates">Thử lại</button></div>`;
   }
-  if (!state.duplicates) return '<div class="empty-state"><p>Chọn “Quét bài trùng” để bắt đầu.</p><button type="button" class="wt-button wt-primary" data-action="load-duplicates">Quét bài trùng</button></div>';
+  if (!state.duplicates) {
+    return `${toolbar(false)}<div class="empty-state"><p>Chưa có báo cáo bài trùng. Quét để tìm trùng byte, trùng tên và trùng metadata.</p>
+      <button type="button" class="btn primary" data-action="load-duplicates">Quét bài trùng</button></div>`;
+  }
   const dup = state.duplicates;
-  const tabs = [
-    ['byte', 'Trùng byte', dup.byte_duplicates_count || 0],
-    ['name', 'Trùng tên', dup.name_duplicates_count || 0],
-    ['meta', 'Trùng metadata', dup.meta_duplicates_count || 0],
-  ];
-  const tabHtml = tabs.map(([key, label, n]) => `<button type="button" class="chip" data-action="duplicates-tab" data-tab="${key}" aria-pressed="${state.duplicatesTab === key}">${label} <span class="chip-count">${n}</span></button>`).join('');
   const limit = state.duplicatesVisibleCount;
   const duplicatesMoreHtml = (total) => total > limit
     ? `<div class="row lazy-more" data-lazy-more>
-      <button type="button" class="wt-button" data-action="show-more-duplicates">Hiển thị thêm ${Math.min(30, total - limit)} nhóm</button>
-      <span class="wt-meta">Đang hiển thị ${limit}/${total} nhóm</span>
+      <button type="button" class="btn small" data-action="show-more-duplicates">Hiển thị thêm ${Math.min(30, total - limit)} nhóm</button>
+      <span class="muted">Đang hiển thị ${limit}/${total} nhóm</span>
     </div>` : '';
   let groups = '';
   let moreHtml = '';
@@ -1335,61 +1871,51 @@ function renderDuplicatesView() {
     const list = dup.byte_duplicates || [];
     moreHtml = duplicatesMoreHtml(list.length);
     groups = list.length ? list.slice(0, limit).map((group, index) => `
-      <div class="wt-surface duplicate-group">
-        <div class="row-between">
+      <section class="panel dup-group">
+        <header class="dup-head">
           <div>
-            <strong>${group.files.length} tệp giống hệt · ${esc(group.size_mb)} MB</strong>
-            <div class="wt-meta">Bấm một tệp để mở sidebar công cụ: nghe thử, đổi tên hoặc sửa metadata.</div>
+            <strong>${group.files.length} tệp giống hệt byte · ${esc(group.size_mb)} MB</strong>
+            <p class="muted">Cùng nội dung nhị phân — an toàn để lưu trữ bản phụ có chọn lọc.</p>
           </div>
-          <div class="row">
-            <button type="button" class="wt-button wt-small" data-action="archive-byte-dupes" data-index="${index}">Lưu trữ bản phụ</button>
-          </div>
-        </div>
+          <button type="button" class="btn small" data-action="archive-byte-dupes" data-index="${index}">Lưu trữ bản phụ</button>
+        </header>
         ${group.files.map((file) => duplicateFileRowHtml(file, group, false)).join('')}
-      </div>`).join('') : '<div class="empty-state"><p>Không có bản trùng từng byte.</p></div>';
+      </section>`).join('') : `<div class="empty-state"><p>Không có bản trùng từng byte.</p></div>`;
   } else if (state.duplicatesTab === 'name') {
     const list = dup.name_duplicates || [];
     moreHtml = duplicatesMoreHtml(list.length);
     groups = list.length ? list.slice(0, limit).map((group) => `
-      <div class="wt-surface duplicate-group">
-        <div class="row-between">
+      <section class="panel dup-group">
+        <header class="dup-head">
           <div>
             <strong>${esc(group.filename)}</strong>
-            <div class="wt-meta">${group.files.length} tệp cùng tên ở thư mục khác nhau${group.review_keeper ? ` · đang chọn giữ: <span class="mono">${esc(group.review_keeper)}</span>` : ''}</div>
+            <p class="muted">${group.files.length} tệp cùng tên ở thư mục khác nhau${group.review_keeper ? ` · đang chọn giữ: <span class="mono">${esc(group.review_keeper)}</span>` : ''}</p>
           </div>
-          <span class="wt-meta">Mở sidebar để nghe &amp; chọn</span>
-        </div>
-        <p class="field-help">Bấm một tệp để mở sidebar công cụ: nghe thử, chọn bản giữ, đổi tên hoặc sửa metadata. Main view chỉ hiển thị danh sách.</p>
+          <span class="tag">${group.files.length} tệp</span>
+        </header>
         ${group.files.map((file) => duplicateFileRowHtml(file, group)).join('')}
-      </div>`).join('') : '<div class="empty-state"><p>Không có tệp trùng tên ở thư mục khác nhau.</p></div>';
+      </section>`).join('') : `<div class="empty-state"><p>Không có tệp trùng tên ở thư mục khác nhau.</p></div>`;
   } else {
     const list = dup.meta_duplicates || [];
     moreHtml = duplicatesMoreHtml(list.length);
     groups = list.length ? list.slice(0, limit).map((group) => `
-      <div class="wt-surface duplicate-group">
-        <div class="row-between">
-          <div><strong>${esc(group.artist)} — ${esc(group.title)}</strong>
-            <div class="wt-meta">${group.files.length} tệp · trùng metadata/tên bài${group.review_keeper ? ` · đang chọn giữ: <span class="mono">${esc(group.review_keeper)}</span>` : ''}</div></div>
+      <section class="panel dup-group">
+        <header class="dup-head">
+          <div>
+            <strong>${esc(group.artist)} — ${esc(group.title)}</strong>
+            <p class="muted">${group.files.length} tệp · trùng metadata/tên bài${group.review_keeper ? ` · đang chọn giữ: <span class="mono">${esc(group.review_keeper)}</span>` : ''}</p>
+          </div>
           <div class="row">
             ${group.review_decision ? `<span class="badge tone-muted">Đã đánh dấu: ${esc(DUPLICATE_DECISION_LABELS[group.review_decision] || group.review_decision)}</span>` : `
-              <button type="button" class="wt-button wt-small" data-action="duplicate-decision" data-key="${esc(group.review_key || '')}" data-decision="keep_both">Giữ tất cả</button>
-              <button type="button" class="wt-button wt-small" data-action="duplicate-decision" data-key="${esc(group.review_key || '')}" data-decision="different_edition">Khác bản phát hành</button>
-              <button type="button" class="wt-button wt-small" data-action="duplicate-decision" data-key="${esc(group.review_key || '')}" data-decision="ignore">Bỏ qua nhóm</button>`}
+              <button type="button" class="btn small ghost" data-action="duplicate-decision" data-key="${esc(group.review_key || '')}" data-decision="keep_both">Giữ tất cả</button>
+              <button type="button" class="btn small ghost" data-action="duplicate-decision" data-key="${esc(group.review_key || '')}" data-decision="different_edition">Khác bản phát hành</button>
+              <button type="button" class="btn small ghost" data-action="duplicate-decision" data-key="${esc(group.review_key || '')}" data-decision="ignore">Bỏ qua nhóm</button>`}
           </div>
-        </div>
-        <p class="field-help">Bấm một tệp để mở sidebar công cụ: nghe thử, chọn bản giữ, đổi tên hoặc sửa metadata.</p>
+        </header>
         ${group.files.map((file) => duplicateFileRowHtml(file, group)).join('')}
-      </div>`).join('') : '<div class="empty-state"><p>Không có nhóm trùng metadata.</p></div>';
+      </section>`).join('') : `<div class="empty-state"><p>Không có nhóm trùng metadata.</p></div>`;
   }
-  return `
-    <div class="toolbar">
-      <div class="chip-row" role="group" aria-label="Loại bài trùng">${tabHtml}</div>
-      <div class="row">
-        <button type="button" class="wt-button wt-small" data-action="load-duplicates">Quét lại</button>
-        <button type="button" class="wt-button wt-small" data-action="rollback-dupes">Hoàn tác lưu trữ</button>
-      </div>
-    </div>
-    <div class="stack">${groups}${moreHtml}</div>`;
+  return `${toolbar(true)}<div class="dup-panels">${groups}${moreHtml}</div>`;
 }
 
 function renderAlbumView() {
@@ -1399,60 +1925,95 @@ function renderAlbumView() {
     renderLibraryView();
     return;
   }
-  const tracks = (state.library.tracks || []).filter((t) => t.album_id === album.id);
-  const totalDuration = album.duration || 0;
+  const tracks = albumTracks(album);
+  const summary = albumSummary(album);
+  const totalDuration = album.duration || tracks.reduce((sum, track) => sum + trackDurationSeconds(track), 0);
   const albumJob = state.albumJobs.get(album.id);
   const active = Boolean(albumJob && isActiveJob(albumJob.status));
   $('#view').innerHTML = `
     <div class="album-focus">
-      <div class="row">
-        <button type="button" class="wt-button wt-small" data-action="back-library">← Thư viện</button>
+      <div class="detail-back-row">
+        <button class="btn small ghost" type="button" data-action="library-back">${ICONS.back} Thư viện</button>
+        <span class="muted">${tracks.length} bài${totalDuration ? ` · ${fmtDuration(totalDuration)}` : ''}</span>
       </div>
-      <section class="wt-surface album-hero">
-        ${coverHtml(album)}
-        <div>
-          <h1>${esc(album.album)}</h1>
-          <p class="album-artist">${esc(album.album_artist)}</p>
-          <div class="album-stats">
-            ${album.year ? `<span>${esc(album.year)}</span>` : ''}
-            <span>${album.track_count} bài</span>
-            <span>${fmtDuration(totalDuration)}</span>
-            <span>${fmtBytes(album.size_bytes || 0)}</span>
-          </div>
-          <div class="badge-row spaced-top">
-            <span class="badge tone-info">${esc(formatSummary(album))}</span>
-            ${albumQualityBadges(album)}
-          </div>
-          <div class="hero-actions" id="album-scan-area">
-            <button type="button" class="wt-button wt-primary" data-action="scan-album" data-album="${esc(album.id)}" ${active ? 'disabled' : ''}>
-              ${active ? '<span class="wt-spinner" aria-hidden="true"></span>Đang kiểm tra…' : 'Kiểm tra album'}
+      <section class="panel album-hero">
+        ${coverHtml(album, { hero: true })}
+        <div class="album-hero-info">
+          <span class="track-eyebrow">Album${album.year ? ` · ${esc(album.year)}` : ''}</span>
+          <h2>${esc(album.album)}</h2>
+          <p class="album-artist">${esc(album.album_artist)} · ${tracks.length} bài${totalDuration ? ` · ${fmtDuration(totalDuration)}` : ''} · ${fmtBytes(album.size_bytes || 0)}</p>
+          <p class="album-quality-line"><span class="q-dot" style="--tone:var(--${summary.tone})" aria-hidden="true"></span>${esc(summary.label)} · ${esc(summary.note)}</p>
+          <div class="album-actions" id="album-scan-area">
+            <button class="btn primary" type="button" data-play-album="${esc(album.id)}">${ICONS.play}<span>Phát album</span></button>
+            <button class="btn small" type="button" data-action="scan-album" data-album="${esc(album.id)}" ${active ? 'disabled' : ''}>
+              ${active ? '<span class="spinner" aria-hidden="true"></span>Đang kiểm tra…' : 'Kiểm tra album'}
             </button>
-            <button type="button" class="wt-button" data-action="back-library">Chọn album khác</button>
           </div>
         </div>
       </section>
-      <div id="album-scan-slot"></div>
-      <section class="wt-surface table-wrap" aria-labelledby="album-tracks-title">
-        <div class="section-head padded">
-          <h2 id="album-tracks-title">Danh sách bài</h2>
-          <span class="wt-meta">Bấm một bài để xem chi tiết, phát thử và kiểm tra chất lượng</span>
+      <div id="album-scan-slot" class="album-scan-slot"></div>
+      <section class="panel track-list-panel" aria-labelledby="album-tracks-title">
+        <div class="panel-head">
+          <div>
+            <h2 id="album-tracks-title">Danh sách bài</h2>
+            <p class="panel-sub">Bấm một bài để phát · nút ⋯ để xem chi tiết kỹ thuật.</p>
+          </div>
+          <span class="muted">${tracks.length} bài</span>
         </div>
-        <table class="data-table responsive-table">
-          <thead><tr><th scope="col">#</th><th scope="col">Bài hát</th><th scope="col">Định dạng</th><th scope="col" class="num">Điểm</th><th scope="col">Kết quả</th></tr></thead>
-          <tbody>
-            ${tracks.map((track, index) => `
-              <tr class="clickable" data-track-path="${esc(track.path)}" tabindex="0" role="button" aria-label="Mở chi tiết ${esc(track.title)}">
-                <td data-label="#" class="num"><div class="cell-content">${esc(track.track || index + 1)}</div></td>
-                <td data-label="Bài hát"><div class="cell-content"><span class="cell-title">${esc(track.title)}</span><span class="cell-sub">${esc(track.artist)}${track.duration ? ` · ${fmtDuration(track.duration)}` : ''}</span></div></td>
-                <td data-label="Định dạng"><div class="cell-content nowrap">${esc(track.format_label)}</div></td>
-                <td data-label="Điểm" class="num"><div class="cell-content">${track.score == null ? 'N/A' : esc(track.score)}</div></td>
-                <td data-label="Kết quả"><div class="cell-content">${qualityBadge(track.quality)}</div></td>
-              </tr>`).join('')}
-          </tbody>
-        </table>
+        <div class="track-list">
+          ${tracks.length ? tracks.map((track, index) => galleryTrackRowHtml(track, 'data-play-album-track', `${album.id}:${index}`, { index: track.track || index + 1 })).join('')
+            : '<div class="track-list-empty muted">Album không còn tệp âm thanh.</div>'}
+        </div>
       </section>
     </div>`;
   renderAlbumScanArea();
+  updatePlayIndicators();
+}
+
+function renderArtistFocusView() {
+  const artist = state.artistId ? artistById(state.artistId) : null;
+  if (!artist) {
+    state.artistId = null;
+    renderLibraryView();
+    return;
+  }
+  const tracks = artist.tracks;
+  const art = artClass(artist.name);
+  const img = artist.coverTrack
+    ? `<img src="/api/cover?filepath=${encodeURIComponent(artist.coverTrack)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`
+    : '';
+  $('#view').innerHTML = `
+    <div class="album-focus">
+      <div class="detail-back-row">
+        <button class="btn small ghost" type="button" data-action="library-back">${ICONS.back} Nghệ sĩ</button>
+        <span class="muted">${artist.albums.length} album · ${tracks.length} bài</span>
+      </div>
+      <section class="panel album-hero artist-hero">
+        <span class="cover hero artist-cover ${art}" aria-hidden="true"><span class="cover-glyph">${esc(initials(artist.name))}</span>${img}</span>
+        <div class="album-hero-info">
+          <span class="track-eyebrow">Nghệ sĩ</span>
+          <h2>${esc(artist.name)}</h2>
+          <p class="album-artist">${artist.albums.length ? artist.albums.map((album) => esc(album.album)).join(' · ') : 'Chưa gắn album'}</p>
+          <div class="album-actions">
+            <button class="btn primary" type="button" data-play-artist="${esc(artist.id)}">${ICONS.play}<span>Phát tất cả</span></button>
+          </div>
+        </div>
+      </section>
+      <section class="panel track-list-panel" aria-labelledby="artist-tracks-title">
+        <div class="panel-head">
+          <div>
+            <h2 id="artist-tracks-title">Bài hát</h2>
+            <p class="panel-sub">Bấm một bài để phát · nút ⋯ để xem chi tiết kỹ thuật.</p>
+          </div>
+          <span class="muted">${tracks.length} bài</span>
+        </div>
+        <div class="track-list">
+          ${tracks.length ? tracks.map((track, index) => galleryTrackRowHtml(track, 'data-play-artist-track', `${artist.id}:${index}`, { index: index + 1, cover: true })).join('')
+            : '<div class="track-list-empty muted">Nghệ sĩ chưa có bài hát.</div>'}
+        </div>
+      </section>
+    </div>`;
+  updatePlayIndicators();
 }
 
 function renderAlbumScanArea() {
@@ -1466,7 +2027,7 @@ function renderAlbumScanArea() {
   const btn = area.querySelector('[data-action="scan-album"]');
   if (btn) {
     btn.disabled = Boolean(active);
-    btn.innerHTML = active ? '<span class="wt-spinner" aria-hidden="true"></span>Đang kiểm tra…' : 'Kiểm tra album';
+    btn.innerHTML = active ? '<span class="spinner" aria-hidden="true"></span>Đang kiểm tra…' : 'Kiểm tra album';
   }
   if (!job) {
     slot.innerHTML = '';
@@ -1475,11 +2036,15 @@ function renderAlbumScanArea() {
   const total = job.total || album.track_count || 0;
   const done = job.completed || 0;
   const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
-  slot.innerHTML = `<div class="notice ${job.status === 'COMPLETED' ? 'success' : job.status === 'FAILED' ? 'danger' : ''}">
-    <div class="stack-sm">
-      <div class="row">${jobStatusBadge(job.status)} <span>${done}/${total || '?'} bài${job.errors ? ` · ${job.errors} lỗi` : ''}</span></div>
-      ${active ? `<div class="progress" role="progressbar" aria-label="Tiến độ kiểm tra album" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>` : ''}
-      ${job.message ? `<span>${esc(job.message)}</span>` : ''}
+  slot.innerHTML = `<div class="panel job-strip${active ? '' : ' stopped'}">
+    <span class="spinner" aria-hidden="true" ${active ? '' : 'hidden'}></span>
+    <div class="job-copy">
+      <strong>${esc(JOB_STATUS[job.status] || job.status)} · kiểm tra album “${esc(album.album)}”</strong>
+      <span class="muted">${done}/${total || '?'} bài${job.errors ? ` · ${job.errors} lỗi` : ''}${job.message ? ` · ${esc(job.message)}` : ''}</span>
+    </div>
+    <div class="job-progress">
+      <div class="progress" role="progressbar" aria-label="Tiến độ kiểm tra album" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
+      <span class="muted tabular">${pct}%</span>
     </div>
   </div>`;
 }
@@ -1542,9 +2107,42 @@ function clearOrganizePlanForExternalChange(
   return hadPlan;
 }
 
+function updatePatternPreview() {
+  const input = $('#organize-format');
+  const preview = $('#pattern-preview');
+  if (!input || !preview) return;
+  const pattern = input.value || '{track} - {title}';
+  if (!pattern.includes('{title}')) {
+    preview.textContent = 'Cần có {title} trong mẫu tên';
+    preview.style.color = 'var(--warn)';
+    return;
+  }
+  preview.style.color = '';
+  const allTracks = (state.library && state.library.tracks) || [];
+  const sampleTrack = allTracks.find((track) => track.has_title_tag && track.has_artist_tag)
+    || allTracks.find((track) => track.has_title_tag)
+    || allTracks[0] || {};
+  const ext = (String(sampleTrack.filename || 'track.flac').match(/\.[^.]+$/) || ['.flac'])[0];
+  const rendered = pattern
+    .replace(/\{track\}/g, String(sampleTrack.track || '01').padStart(2, '0'))
+    .replace(/\{title\}/g, sampleTrack.title || 'Tên bài hát')
+    .replace(/\{artist\}/g, sampleTrack.artist || 'Nghệ sĩ')
+    .replace(/\{album\}/g, sampleTrack.album || 'Album')
+    .replace(/\{disc\}/g, String(sampleTrack.disc || '1'));
+  preview.textContent = `${rendered}${ext}`;
+}
+
+function formatDestPathHtml(destPath) {
+  const value = String(destPath || '');
+  const slash = value.lastIndexOf('/');
+  if (slash === -1) return `<b>${esc(value)}</b>`;
+  return `<b>${esc(value.slice(0, slash + 1))}</b>${esc(value.slice(slash + 1))}`;
+}
+
 function renderOrganizeView() {
   const plan = state.organizePlan;
   const counts = plan ? plan.counts : null;
+  const duplicatesMode = state.organizeMode === 'duplicates';
   const conflictGroups = organizeConflictGroups();
   const conflictCounts = (state.organizeConflicts && state.organizeConflicts.counts) || {};
   const actionableConflicts = conflictGroups.filter((group) => group.status === 'ready');
@@ -1571,107 +2169,135 @@ function renderOrganizeView() {
   const planHint = plan && counts && counts.READY === 0
     ? `<div class="notice info plan-hint"><span>Không có tệp nào cần di chuyển hoặc đổi tên.${counts.UNCHANGED ? ` ${counts.UNCHANGED} tệp đã đúng vị trí.` : ''}${counts.REVIEW ? ` ${counts.REVIEW} tệp Cần xem xét được giữ nguyên bên ngoài${missingReviewPlan ? ` (${missingReviewPlan} thiếu metadata)` : ''}; hãy bổ sung metadata rồi xem trước lại.` : ''}</span></div>`
     : '';
+  const readyDests = new Set((plan ? plan.items : [])
+    .filter((item) => item.status === 'READY' && item.dest_path)
+    .map((item) => item.dest_path.split('/')[0])
+    .filter(Boolean));
+  const applySummary = counts
+    ? `${readyDests.size} thư mục album · ${counts.REVIEW || 0} cần xem xét · ${counts.CONFLICT || 0} trùng đích · có thể hoàn tác`
+    : '';
+  const planSummaryHtml = plan
+    ? `<strong>${plan.total}</strong> tệp · <span>${counts ? counts.READY : 0}</span> sẵn sàng${counts && counts.REVIEW ? ` · <span>${counts.REVIEW}</span> xem xét` : ''}`
+    : `${state.organizeBusy ? 'Đang đọc metadata…' : 'Chưa có bản xem trước'}`;
   $('#view').innerHTML = `
     <div class="page-head">
       <div>
-        <h1>Sắp xếp theo album</h1>
-        <p class="page-sub">Bố cục đích <code>Album/Track - Title</code>. Chỉ tệp có metadata mới được xếp vào thư mục album; tệp thiếu metadata giữ nguyên bên ngoài; không tạo thư mục theo nghệ sĩ, không ghi đè và có thể hoàn tác.</p>
+        <h1 id="organize-title">Sắp xếp</h1>
+        <p class="page-sub">Sắp xếp album và dọn bài trùng. Không ghi đè; mọi thao tác đều hoàn tác được từ Lịch sử.</p>
+      </div>
+      <div class="page-actions">
+        <div class="segmented organize-mode-seg" role="group" aria-label="Chế độ sắp xếp">
+          <button type="button" class="${duplicatesMode ? '' : 'active'}" data-action="organize-mode" data-organize-mode="plan" data-mode="plan" aria-pressed="${!duplicatesMode}">Kế hoạch</button>
+          <button type="button" class="${duplicatesMode ? 'active' : ''}" data-action="organize-mode" data-organize-mode="duplicates" data-mode="duplicates" aria-pressed="${duplicatesMode}">Bài trùng</button>
+        </div>
       </div>
     </div>
-    <div class="organize-layout">
-      <aside class="organize-side stack">
-        <section class="wt-surface card-pad">
-          <form id="organize-form" class="stack">
-            <p class="field-help">Kho nhạc: <span class="mono">${esc(rootPath() || '—')}</span></p>
-            <label class="field"><span>Thư mục cần sắp xếp (tuỳ chọn)</span>
-              <input id="organize-folder" type="text" list="vault-folder-list" value="${esc(state.organizeFolder)}" placeholder="Ví dụ: Downloads hoặc /duong/dan">
-              <datalist id="vault-folder-list">${libraryFolderOptions()}</datalist>
-              <span class="field-help">Để trống hoặc nhập chính thư mục kho để quét toàn bộ; cũng nhận đường dẫn tương đối hoặc tuyệt đối bên trong kho, quét cả thư mục con.</span>
-            </label>
-            <label class="field"><span>Mẫu tên file</span>
-              <input id="organize-format" type="text" value="${esc(state.organizeFormat)}" list="organize-formats" maxlength="240" required>
-              <datalist id="organize-formats">
-                <option value="{track} - {title}">
-                <option value="{artist} - {title}">
-                <option value="{title}">
-                <option value="{disc}-{track} - {title}">
-              </datalist>
-              <span class="field-help">Biến: {track}, {title}, {artist}, {album}, {disc}. Bắt buộc có {title}; đuôi file giữ tự động.</span>
-            </label>
-            <div class="stack-sm">
-              <button class="wt-button wt-primary" type="submit" id="organize-preview" ${state.organizeBusy || actionBlocked ? 'disabled' : ''}>
-                ${state.organizeBusy ? '<span class="wt-spinner" aria-hidden="true"></span>Đang đọc metadata…' : 'Đọc metadata &amp; xem trước'}
-              </button>
-              <button class="wt-button" type="button" data-action="organize-rollback" ${state.organizeBusy || actionBlocked ? 'disabled' : ''}>Khôi phục vị trí cũ</button>
-            </div>
-          </form>
-        </section>
-        ${plan ? `<section class="wt-surface card-pad stack-sm" aria-label="Tóm tắt kế hoạch">
-          <h2 class="section-title">Tóm tắt kế hoạch</h2>
-          <dl class="sum-list">
-            <div><dt>Tổng tệp</dt><dd><strong>${plan.total}</strong></dd></div>
-            <div><dt>Sẵn sàng</dt><dd><span class="badge tone-info">${counts ? counts.READY : 0}</span></dd></div>
-            <div><dt>Đã đúng vị trí</dt><dd><span class="badge tone-muted">${counts ? counts.UNCHANGED : 0}</span></dd></div>
-            <div><dt>Cần xem xét</dt><dd><span class="badge tone-warn">${counts ? counts.REVIEW : 0}</span></dd></div>
-            <div><dt>Trùng đích</dt><dd><span class="badge tone-danger">${counts ? counts.CONFLICT : 0}</span></dd></div>
-          </dl>
-        </section>` : ''}
-        ${state.organizeMessage ? `<div class="notice ${state.organizeMessage.tone || 'info'}">
-          <div class="stack-sm"><strong>${esc(state.organizeMessage.title || '')}</strong>${state.organizeMessage.text ? `<span>${esc(state.organizeMessage.text)}</span>` : ''}
-          ${state.organizeMessage.errors && state.organizeMessage.errors.length ? `<ul class="evidence-list">${state.organizeMessage.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}</div>
-        </div>` : ''}
-      </aside>
-      <section class="organize-main">
-        ${plan ? `<div class="wt-surface">
-          <div class="section-head padded bordered-bottom">
-            <div>
-              <h2>Kế hoạch sắp xếp · ${plan.total} tệp</h2>
-              <p class="wt-meta">${esc(plan.layout || 'Album/Track - Title')}${plan.folder ? ` · Thư mục: ${esc(plan.folder)}` : ' · Toàn bộ kho'}</p>
-            </div>
-            <div class="row">
-              ${plan && missingReview ? `<button class="wt-button" type="button" data-action="organize-recognize-batch" ${recBlocked ? 'disabled' : ''}>
-                ${recBusy ? '<span class="wt-spinner" aria-hidden="true"></span>' : ''}${recButtonLabel}
+
+    <div id="organize-plan-view" ${duplicatesMode ? 'hidden' : ''}>
+      ${planHint}
+      ${state.organizeMessage ? `<div class="notice ${state.organizeMessage.tone || 'info'}">
+        <div class="stack-sm"><strong>${esc(state.organizeMessage.title || '')}</strong>${state.organizeMessage.text ? `<span>${esc(state.organizeMessage.text)}</span>` : ''}
+        ${state.organizeMessage.errors && state.organizeMessage.errors.length ? `<ul class="evidence-list">${state.organizeMessage.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}</div>
+      </div>` : ''}
+
+      <form id="organize-form" class="panel setup-strip">
+        <div class="setup-cell">
+          <label class="setup-label" for="organize-folder">Thư mục cần sắp xếp</label>
+          <input id="organize-folder" class="setup-input" type="text" list="organize-folder-list" value="${esc(state.organizeFolder)}" placeholder="Để trống = toàn bộ kho">
+          <datalist id="organize-folder-list">${libraryFolderOptions()}</datalist>
+          <span class="muted mono">${esc(rootPath() || '—')}</span>
+        </div>
+        <div class="setup-cell grow">
+          <label class="setup-label" for="organize-format">Mẫu tên file</label>
+          <div class="pattern-wrap">
+            <input id="organize-format" type="text" value="${esc(state.organizeFormat)}" list="organize-formats" maxlength="240" required placeholder="{track} - {title}">
+            <span class="pattern-sample">→ <span id="pattern-preview"></span></span>
+          </div>
+          <datalist id="organize-formats">
+            <option value="{track} - {title}">
+            <option value="{artist} - {title}">
+            <option value="{title}">
+            <option value="{disc}-{track} - {title}">
+          </datalist>
+          <span class="field-help">Biến: {track}, {title}, {artist}, {album}, {disc}. Bắt buộc có {title}; đuôi file giữ tự động.</span>
+        </div>
+        <div class="setup-cell">
+          <span class="setup-label">Kế hoạch</span>
+          <span class="plan-total">${planSummaryHtml}</span>
+          <span class="muted">${plan && plan.folder ? `Phạm vi: ${esc(plan.folder)}` : 'Bố cục: Album/Track - Title'}</span>
+        </div>
+        <div class="setup-cell scan-submit-cell">
+          <button class="btn primary" type="submit" id="organize-preview" ${state.organizeBusy || actionBlocked ? 'disabled' : ''}>
+            ${state.organizeBusy ? '<span class="spinner" aria-hidden="true"></span>Đang đọc metadata…' : 'Đọc metadata &amp; xem trước'}
+          </button>
+        </div>
+      </form>
+
+      ${plan ? `
+        <div class="plan-head">
+          <div class="chip-row plan-tabs" id="organize-tabs" role="group" aria-label="Lọc trạng thái kế hoạch">
+            ${[['all', 'Tất cả'], ['READY', 'Sẵn sàng'], ['REVIEW', 'Cần xem xét'], ['CONFLICT', 'Trùng đích'], ['UNCHANGED', 'Đã đúng']].map(([key, label]) => `
+              <button type="button" class="chip${state.organizeFilter === key ? ' active' : ''}" data-action="organize-filter" data-filter="${key}" data-organize-filter="${key}" aria-pressed="${state.organizeFilter === key}">
+                ${label} <em class="chip-count">${key === 'all' ? plan.total : ((counts && counts[key]) || 0)}</em>
+              </button>`).join('')}
+          </div>
+          <div class="plan-head-actions">
+            ${missingReview ? `<span class="muted">${missingReview} tệp thiếu metadata</span>
+              <button class="btn small" type="button" data-action="organize-recognize-batch" ${recBlocked ? 'disabled' : ''}>
+                ${recBusy ? '<span class="spinner" aria-hidden="true"></span>' : ICONS.sparkle}${esc(recButtonLabel)}
               </button>` : ''}
-              <button class="wt-button wt-primary" type="button" data-action="organize-apply" ${counts && counts.READY > 0 && !actionBlocked ? '' : 'disabled'}>
-                Áp dụng${counts ? ` (${counts.READY})` : ''}
-              </button>
-            </div>
           </div>
-          ${planHint}
-          <div class="plan-tools">
-            <div class="chip-row" role="group" aria-label="Lọc trạng thái">
-              ${[['all', 'Tất cả'], ['READY', 'Sẵn sàng'], ['UNCHANGED', 'Đã đúng'], ['REVIEW', 'Cần xem xét'], ['CONFLICT', 'Trùng đích']].map(([key, label]) => `
-                <button type="button" class="chip" data-action="organize-filter" data-filter="${key}" aria-pressed="${state.organizeFilter === key}">
-                  ${label} <span class="chip-count">${key === 'all' ? plan.total : (counts && counts[key] || 0)}</span>
-                </button>`).join('')}
-            </div>
-            <label class="search-box">
-              <span class="sr-only">Tìm theo tên bài, album, nghệ sĩ, đường dẫn</span>
-              <input id="organize-search" type="search" value="${esc(state.organizeSearch)}" placeholder="Lọc kế hoạch…">
-            </label>
-            ${conflictGroups.length ? `<div class="conflict-tools">
-              <button type="button" class="wt-button wt-small" data-action="organize-quality-check" ${actionBlocked ? 'disabled' : ''}>
-                ${state.organizeQualityBusy ? '<span class="wt-spinner" aria-hidden="true"></span>Đang quick check…' : `Quick check chất lượng (${conflictFileTotal} tệp)`}
-              </button>
-              ${actionableConflicts.length ? `<button type="button" class="wt-button wt-small wt-danger-quiet" data-action="organize-conflict-cleanup" ${actionBlocked ? 'disabled' : ''}>Dọn bản kém (${actionableConflicts.length} nhóm)</button>` : ''}
-              <label class="row conflict-filter"><input id="organize-quality-only" type="checkbox" ${state.organizeQualityOnly ? 'checked' : ''}> <span class="wt-meta">Chỉ hiện trùng đích có thể dọn theo chất lượng (${actionableConflicts.length})</span></label>
-            </div>` : ''}
-          </div>
+        </div>
+        <div class="plan-tools">
+          <label class="search-field organize-search-field">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.3"></path></svg>
+            <input id="organize-search" type="search" value="${esc(state.organizeSearch)}" placeholder="Tìm theo tên bài, album, nghệ sĩ, đường dẫn…">
+          </label>
+          ${conflictGroups.length ? `<div class="conflict-tools">
+            <button type="button" class="btn small" data-action="organize-quality-check" ${actionBlocked ? 'disabled' : ''}>
+              ${state.organizeQualityBusy ? '<span class="spinner" aria-hidden="true"></span>Đang quick check…' : `Quick check chất lượng (${conflictFileTotal} tệp)`}
+            </button>
+            ${actionableConflicts.length ? `<button type="button" class="btn small ghost" data-action="organize-conflict-cleanup" ${actionBlocked ? 'disabled' : ''}>Dọn bản kém (${actionableConflicts.length} nhóm)</button>` : ''}
+            <label class="row conflict-filter"><input id="organize-quality-only" type="checkbox" ${state.organizeQualityOnly ? 'checked' : ''}> <span class="muted">Chỉ hiện trùng đích có thể dọn theo chất lượng (${actionableConflicts.length})</span></label>
+          </div>` : ''}
+        </div>
+        <div class="plan-slots">
           <div id="organize-quality-status"></div>
           <div id="organize-batch-status"></div>
-          <div id="organize-groups-container"></div>
+        </div>
+        <div class="plan-groups" id="organize-groups-container"></div>
+        <div class="apply-bar" id="apply-bar">
+          <div class="apply-copy">
+            <div>
+              <strong id="apply-title">Sẵn sàng áp dụng ${counts ? counts.READY : 0} tệp</strong>
+              <span class="muted" id="apply-sub">${esc(applySummary)}</span>
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn small ghost" type="button" data-panel="history">Xem lịch sử</button>
+            <button class="btn primary" type="button" id="open-apply-modal" data-action="organize-apply" ${counts && counts.READY > 0 && !actionBlocked ? '' : 'disabled'}>Áp dụng${counts ? ` ${counts.READY} tệp` : ''}</button>
+          </div>
         </div>` : `<div class="empty-state">
           ${state.organizeBusy
-            ? '<span class="wt-spinner" aria-hidden="true"></span><h3>Đang đọc metadata…</h3><p>Đang tạo bản xem trước mới.</p>'
-            : '<h3>Chưa có bản xem trước</h3><p>Điền thông tin bên cạnh rồi bấm “Đọc metadata &amp; xem trước”. Chưa có tệp nào bị di chuyển cho đến khi bạn bấm Áp dụng.</p>'}
+            ? '<span class="spinner" aria-hidden="true"></span><h3>Đang đọc metadata…</h3><p>Đang tạo bản xem trước mới.</p>'
+            : '<h3>Chưa có bản xem trước</h3><p>Nhập phạm vi và mẫu tên file rồi bấm <strong>Đọc metadata &amp; xem trước</strong>. Chưa có tệp nào bị di chuyển cho đến khi bạn xác nhận Áp dụng.</p>'}
         </div>`}
-      </section>
+    </div>
+
+    <div id="organize-duplicates" ${duplicatesMode ? '' : 'hidden'}>
+      ${duplicatesMode ? renderDuplicatesView() : ''}
     </div>`;
-  if (plan) {
-    renderOrganizeGroups();
-    renderOrganizeQualityStatus();
-    renderOrganizeBatchStatus();
+  updatePatternPreview();
+  if (!duplicatesMode) {
+    if (plan) {
+      renderOrganizeGroups();
+      renderOrganizeQualityStatus();
+      renderOrganizeBatchStatus();
+    }
+  } else if (!state.duplicates && !state.duplicatesLoading && !state.duplicatesError) {
+    loadDuplicates(false);
   }
+  observeLazyMore();
 }
 
 function renderOrganizeQualityStatus() {
@@ -2156,6 +2782,9 @@ async function resolveOrganizeConflict(destPath, all) {
       };
     }
     toast(`${res.message || ''}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'warn', 8000);
+    if (res.archived_count) {
+      pushHistory(`Dọn ${res.archived_count} bản kém trùng đích`, 'Đã chuyển vào _Duplicates_Archive', 'rollback-dupes', 'Hoàn tác lưu trữ');
+    }
     await refreshLibrary(true);
   } catch (e) {
     toast(e.message, 'danger');
@@ -2223,72 +2852,88 @@ function renderOrganizeGroups() {
     (a.reviewOnly ? 1 : 0) - (b.reviewOnly ? 1 : 0) || a.label.localeCompare(b.label, 'vi'));
   const conflictMap = organizeConflictMap();
   const renderedConflictDests = new Set();
+  const statusIcon = (status) => {
+    if (status === 'READY') return ICONS.check;
+    if (status === 'UNCHANGED') return ICONS.minus;
+    return ICONS.warn;
+  };
   const groupsHtml = orderedGroups.map((group) => {
     const totalInGroup = groupTotals.get(group.key) || group.items.length;
     const countLabel = group.items.length < totalInGroup
       ? `${group.items.length}/${totalInGroup} tệp`
       : `${group.items.length} tệp`;
+    const groupHasConflict = group.items.some((item) => item.status === 'CONFLICT');
     return `
-    <div class="organize-group">
-      <div class="organize-group-head">
-        <h3>${esc(group.label)}</h3>
-        <span class="wt-meta">${countLabel}</span>
+    <section class="panel plan-group" data-group data-group-key="${esc(group.key)}">
+      <header class="plan-group-head">
+        <div class="group-title">
+          <span class="folder-icon ${group.reviewOnly ? 'warn' : (groupHasConflict ? 'danger' : '')}" aria-hidden="true">${group.reviewOnly ? ICONS.warn : ICONS.folder}</span>
+          <strong>${esc(group.label)}${group.reviewOnly ? '' : '/'}</strong>
+          <span class="muted" data-group-count>${countLabel}</span>
+        </div>
+        <span class="tag">${group.reviewOnly ? 'Không di chuyển' : 'Album'}</span>
+      </header>
+      <div class="plan-rows">
+        ${group.items.map((item) => {
+          const status = ORGANIZE_STATUS[item.status] || { label: item.status, tone: 'muted' };
+          const editing = state.editPath === item.original_path;
+          const unchanged = item.dest_path === item.original_path;
+          const rec = state.recognition || {};
+          const canRecognize = item.status === 'REVIEW';
+          const rowBlocked = Boolean(
+            state.organizeApplying || state.organizeQualityBusy || state.organizeResolving ||
+            organizeBatchRunning() || (state.organizeRecognizingPath && state.organizeRecognizingPath !== item.original_path)
+          );
+          const recDisabled = rec.enabled === false || rec.fpcalc_available === false || rowBlocked;
+          const recognizing = state.organizeRecognizingPath === item.original_path;
+          const recActive = Boolean(state.organizeRecognition && state.organizeRecognition.path === item.original_path);
+          const recLabel = recognizing ? '<span class="spinner" aria-hidden="true"></span>Đang nhận diện…'
+            : recActive ? 'Nhận diện lại' : 'Nhận diện Chromaprint';
+          const conflictGroup = item.status === 'CONFLICT' && item.dest_path ? conflictMap.get(item.dest_path) : null;
+          let conflictHtml = '';
+          if (conflictGroup && !renderedConflictDests.has(conflictGroup.dest_path)) {
+            renderedConflictDests.add(conflictGroup.dest_path);
+            conflictHtml = organizeConflictPanelHtml(conflictGroup);
+          }
+          const title = item.title || item.filename || item.original_path.split('/').pop() || 'Tệp';
+          const metaBits = [item.artist || 'Chưa rõ nghệ sĩ'];
+          if (item.album) metaBits.push(item.album);
+          if (item.track) metaBits.push(`#${item.track}`);
+          return `<div class="plan-row" data-status="${esc(item.status)}" data-row-id="${esc(item.original_path)}">
+            <span class="status-icon tone-${status.tone}" aria-hidden="true">${statusIcon(item.status)}</span>
+            <div class="plan-row-main">
+              <div class="plan-title">
+                <button class="link-btn strong" type="button" data-action="open-track" data-open-track="${esc(item.original_path)}" data-track-path="${esc(item.original_path)}">${esc(title)}</button>
+                <span class="muted">${esc(metaBits.join(' · '))}</span>
+                <span class="badge tone-${status.tone}">${esc(status.label)}</span>
+              </div>
+              <div class="path-diff${unchanged ? ' unchanged' : ''}">
+                ${unchanged
+                  ? `<span class="path-new">${formatDestPathHtml(item.dest_path || item.original_path)}</span><span class="muted">đã đúng vị trí</span>`
+                  : `<span class="path-old">${esc(item.original_path)}</span><span class="diff-arrow" aria-hidden="true">→</span><span class="path-new">${item.dest_path ? formatDestPathHtml(item.dest_path) : '<span class="muted">giữ nguyên ngoài cấu trúc album</span>'}</span>`}
+              </div>
+              <div class="row-between">
+                <span class="field-help">${esc(item.reason || '')}</span>
+                <div class="row">
+                  ${canRecognize ? `<button type="button" class="btn small" data-action="organize-recognize" data-path="${esc(item.original_path)}" ${recognizing || recDisabled ? 'disabled' : ''} title="${recDisabled ? 'Nhận diện đang tắt, thiếu fpcalc hoặc đang xử lý thao tác khác' : 'Nhận diện bằng vân tay Chromaprint'}">${recLabel}</button>` : ''}
+                  ${editing ? `<div class="inline-edit">
+                    <input id="organize-edit-input" class="input" type="text" value="${esc(state.editValue)}" aria-label="Tên file mới cho ${esc(title)}">
+                    <button type="button" class="btn small primary" data-action="organize-save-edit" data-path="${esc(item.original_path)}" ${rowBlocked ? 'disabled' : ''}>Lưu tên</button>
+                    <button type="button" class="btn small" data-action="organize-cancel-edit">Hủy</button>
+                  </div>` : item.dest_path && item.status !== 'REVIEW' ? `<button type="button" class="btn small ghost" data-action="organize-edit" data-path="${esc(item.original_path)}" data-dest="${esc(item.dest_path)}" ${rowBlocked ? 'disabled' : ''}>Sửa tên</button>` : ''}
+                </div>
+              </div>
+              ${conflictHtml}
+              ${organizeRecognitionPanel(item)}
+            </div>
+          </div>`;
+        }).join('')}
       </div>
-      ${group.items.map((item) => {
-        const status = ORGANIZE_STATUS[item.status] || { label: item.status, tone: 'muted' };
-        const editing = state.editPath === item.original_path;
-        const unchanged = item.dest_path === item.original_path;
-        const rec = state.recognition || {};
-        const canRecognize = item.status === 'REVIEW';
-        const rowBlocked = Boolean(
-          state.organizeApplying || state.organizeQualityBusy || state.organizeResolving ||
-          organizeBatchRunning() || (state.organizeRecognizingPath && state.organizeRecognizingPath !== item.original_path)
-        );
-        const recDisabled = rec.enabled === false || rec.fpcalc_available === false || rowBlocked;
-        const recognizing = state.organizeRecognizingPath === item.original_path;
-        const recActive = Boolean(state.organizeRecognition && state.organizeRecognition.path === item.original_path);
-        const recLabel = recognizing ? '<span class="wt-spinner" aria-hidden="true"></span>Đang nhận diện…'
-          : recActive ? 'Nhận diện lại' : 'Nhận diện Chromaprint';
-        const conflictGroup = item.status === 'CONFLICT' && item.dest_path ? conflictMap.get(item.dest_path) : null;
-        let conflictHtml = '';
-        if (conflictGroup && !renderedConflictDests.has(conflictGroup.dest_path)) {
-          renderedConflictDests.add(conflictGroup.dest_path);
-          conflictHtml = organizeConflictPanelHtml(conflictGroup);
-        }
-        return `<div class="organize-row">
-          <div class="organize-row-head">
-            <div class="path-compare">
-              <div class="path-item path-original">
-                <span class="path-label">Hiện tại</span>
-                <span class="path-value">${esc(item.original_path)}</span>
-              </div>
-              <div class="path-item path-proposed ${unchanged ? 'unchanged' : ''}">
-                <span class="path-label">Đề xuất</span>
-                <span class="path-value">${item.dest_path ? esc(item.dest_path) : '(chưa có đường dẫn đề xuất)'}</span>
-              </div>
-            </div>
-            <span class="badge tone-${status.tone}">${esc(status.label)}</span>
-          </div>
-          <div class="row-between">
-            <span class="wt-meta">${esc(item.reason || '')}</span>
-            <div class="row">
-              ${canRecognize ? `<button type="button" class="wt-button wt-small" data-action="organize-recognize" data-path="${esc(item.original_path)}" ${recognizing || recDisabled ? 'disabled' : ''} title="${recDisabled ? 'Nhận diện đang tắt, thiếu fpcalc hoặc đang xử lý thao tác khác' : 'Nhận diện bằng vân tay Chromaprint'}">${recLabel}</button>` : ''}
-              ${editing ? `<div class="inline-edit">
-                <input id="organize-edit-input" class="input" type="text" value="${esc(state.editValue)}" aria-label="Tên file mới cho ${esc(item.title)}">
-                <button type="button" class="wt-button wt-small wt-primary" data-action="organize-save-edit" data-path="${esc(item.original_path)}" ${rowBlocked ? 'disabled' : ''}>Lưu tên</button>
-                <button type="button" class="wt-button wt-small" data-action="organize-cancel-edit">Hủy</button>
-              </div>` : item.dest_path && item.status !== 'REVIEW' ? `<button type="button" class="wt-button wt-small" data-action="organize-edit" data-path="${esc(item.original_path)}" data-dest="${esc(item.dest_path)}" ${rowBlocked ? 'disabled' : ''}>Sửa tên</button>` : ''}
-            </div>
-          </div>
-          ${conflictHtml}
-          ${organizeRecognitionPanel(item)}
-        </div>`;
-      }).join('')}
-    </div>`;
+    </section>`;
   }).join('');
   const moreHtml = hiddenCount > 0 ? `<div class="row lazy-more" data-lazy-more>
-    <button type="button" class="wt-button" data-action="organize-show-more">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.organize, hiddenCount)} tệp</button>
-    <span class="wt-meta">Đang hiển thị ${items.length}/${allItems.length} tệp</span>
+    <button type="button" class="btn small" data-action="organize-show-more">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.organize, hiddenCount)} tệp</button>
+    <span class="muted">Đang hiển thị ${items.length}/${allItems.length} tệp</span>
   </div>` : '';
   container.innerHTML = `${groupsHtml}${moreHtml}`;
   observeLazyMore();
@@ -2325,7 +2970,7 @@ function renderSettingsView() {
     <div class="page-head">
       <div>
         <h1>Cài đặt</h1>
-        <p class="page-sub">Tính năng ready theo mặc định, chỉ cần bật/tắt; cấu hình Navidrome, kho nhạc và sao lưu tag.</p>
+        <p class="page-sub">Cấu hình kho nhạc, Navidrome, nhận diện Chromaprint, smart playlist và sao lưu tag.</p>
       </div>
     </div>
     <div class="settings-grid">
@@ -2392,7 +3037,7 @@ function renderSettingsView() {
       </div>
 
       <div class="settings-column">
-        <section class="card" aria-labelledby="features-settings-title">
+        <section class="card" aria-labelledby="recognition-settings-title">
           <div class="section-head">
             <h2 id="recognition-settings-title">Tính năng &amp; nhận diện</h2>
             <span class="badge tone-${recStatusTone}">${recStatusLabel}</span>
@@ -2470,17 +3115,522 @@ function renderSettingsView() {
 }
 
 /* --------------------------------------------------------------------------
+ * Persistent music player
+ * ------------------------------------------------------------------------ */
+function streamUrl(path) {
+  return `/api/stream?filepath=${encodeURIComponent(path || '')}`;
+}
+
+function waveformSvg(track) {
+  const seed = hashString(track && (track.path || track.title) || 'track');
+  const bars = [];
+  for (let i = 0; i < 110; i += 1) {
+    const value = Math.abs(Math.sin(i * 0.27 + seed) * Math.cos(i * 0.08 + seed / 7)) * 0.68
+      + Math.abs(Math.sin(i * 0.63 + seed * 0.31)) * 0.32;
+    const height = Math.max(4, Math.round(value * 46) + 3);
+    const y = (56 - height) / 2;
+    bars.push(`<rect x="${i * 6 + 1}" y="${y.toFixed(1)}" width="4" height="${height}" rx="2"></rect>`);
+  }
+  const path = bars.join('');
+  return `<svg class="waveform" id="waveform" viewBox="0 0 660 56" preserveAspectRatio="none" role="img" aria-label="Waveform xem trước, bấm để tua">
+    <defs><clipPath id="wave-clip"><rect id="wave-clip-rect" x="0" y="0" width="0" height="56"></rect></clipPath></defs>
+    <g fill="var(--faint)" opacity="0.32">${path}</g>
+    <g fill="var(--accent)" clip-path="url(#wave-clip)">${path}</g>
+  </svg>`;
+}
+
+function initPlayer() {
+  if (state.player.audio) return;
+  const audio = new Audio();
+  audio.preload = 'none';
+  audio.volume = Math.max(0, Math.min(1, (Number(state.player.volume) || 0) / 100));
+  state.player.audio = audio;
+  audio.addEventListener('timeupdate', () => {
+    const p = state.player;
+    if (p.audio !== audio || !p.track || p.pendingSeek != null) return;
+    p.currentTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+    if (Number.isFinite(audio.duration) && audio.duration > 0) p.duration = audio.duration;
+    updatePlayerUI();
+    updateWaveUI();
+  });
+  audio.addEventListener('loadedmetadata', () => {
+    const p = state.player;
+    if (p.audio !== audio || !p.track) return;
+    if (Number.isFinite(audio.duration) && audio.duration > 0) p.duration = audio.duration;
+    if (p.pendingSeek != null) {
+      const target = Math.max(0, p.pendingSeek);
+      p.pendingSeek = null;
+      try { audio.currentTime = target; } catch (e) {}
+      p.currentTime = target;
+    }
+    updatePlayerUI();
+    updateWaveUI();
+  });
+  audio.addEventListener('play', () => {
+    const p = state.player;
+    if (p.audio !== audio || !p.track) return;
+    p.playing = true;
+    updatePlayerUI();
+    updatePlayIndicators();
+    updateWaveUI();
+  });
+  audio.addEventListener('ended', () => {
+    const p = state.player;
+    if (p.audio !== audio || !p.track) return;
+    if (p.repeat === 'one') {
+      p.currentTime = 0;
+      try { audio.currentTime = 0; } catch (e) {}
+      const promise = audio.play();
+      if (promise && promise.catch) promise.catch(() => {});
+      updatePlayerUI();
+      updateWaveUI();
+      return;
+    }
+    playerNext(true);
+  });
+  audio.addEventListener('error', () => {
+    const p = state.player;
+    if (p.audio !== audio || !p.track) return;
+    p.playing = false;
+    p.pendingSeek = null;
+    updatePlayerUI();
+    updatePlayIndicators();
+    updateWaveUI();
+  });
+}
+
+function playerDuration() {
+  const p = state.player;
+  const audio = p.audio;
+  if (audio && Number.isFinite(audio.duration) && audio.duration > 0) return audio.duration;
+  if (Number.isFinite(p.duration) && p.duration > 0) return p.duration;
+  return trackDurationSeconds(p.track);
+}
+
+function playerProgress() {
+  const p = state.player;
+  const duration = playerDuration();
+  if (!duration) return 0;
+  return Math.max(0, Math.min(1, (Number(p.currentTime) || 0) / duration));
+}
+
+function updatePlayerUI() {
+  const p = state.player;
+  const bar = $('#player-bar');
+  if (!bar) return;
+  if (!p.track) {
+    bar.hidden = true;
+    document.body.classList.remove('player-open');
+    return;
+  }
+  bar.hidden = false;
+  document.body.classList.add('player-open');
+  const cover = $('#player-cover');
+  if (cover) {
+    cover.className = `cover tiny ${artClass(p.track.path || p.track.title)}`;
+    cover.innerHTML = coverInner(trackCoverPath(p.track), initials(p.track.title || p.track.filename), '♪');
+  }
+  const title = $('#player-title');
+  if (title) title.textContent = p.track.title || p.track.filename || '—';
+  const sub = $('#player-sub');
+  if (sub) sub.textContent = `${trackArtistName(p.track)}${p.track.album ? ` · ${p.track.album}` : ''}`;
+  const playBtn = $('#player-play-btn');
+  if (playBtn) {
+    playBtn.innerHTML = p.playing ? ICONS.pause : ICONS.play;
+    playBtn.setAttribute('aria-label', p.playing ? 'Tạm dừng' : 'Phát');
+    playBtn.title = p.playing ? 'Tạm dừng' : 'Phát';
+  }
+  const total = playerDuration();
+  const current = Math.max(0, Number(p.currentTime) || 0);
+  const ratio = playerProgress();
+  const curEl = $('#player-current-time');
+  const totalEl = $('#player-total-time');
+  if (curEl) curEl.textContent = fmtDuration(current > 0 ? current : 0).replace(/^—$/, '0:00');
+  if (totalEl) totalEl.textContent = fmtDuration(total > 0 ? total : 0).replace(/^—$/, '0:00');
+  const fill = $('#player-progress-fill');
+  if (fill) fill.style.width = `${(ratio * 100).toFixed(1)}%`;
+  const prog = $('#player-progress');
+  if (prog) {
+    const pct = Math.round(ratio * 100);
+    prog.setAttribute('aria-valuenow', String(pct));
+    prog.setAttribute('aria-valuetext', `${fmtDuration(current)} / ${fmtDuration(total)}`);
+  }
+  const shuffleBtn = $('#player-shuffle-btn');
+  if (shuffleBtn) {
+    shuffleBtn.classList.toggle('active', Boolean(p.shuffle));
+    shuffleBtn.setAttribute('aria-pressed', String(Boolean(p.shuffle)));
+    shuffleBtn.title = p.shuffle ? 'Trộn bài: bật' : 'Trộn bài: tắt';
+    shuffleBtn.setAttribute('aria-label', p.shuffle ? 'Trộn bài: bật' : 'Trộn bài: tắt');
+  }
+  const repeatBtn = $('#player-repeat-btn');
+  if (repeatBtn) {
+    repeatBtn.classList.toggle('active', p.repeat !== 'off');
+    repeatBtn.dataset.repeat = p.repeat;
+    repeatBtn.setAttribute('aria-pressed', String(p.repeat !== 'off'));
+    const label = p.repeat === 'one' ? 'Lặp lại một bài' : p.repeat === 'all' ? 'Lặp lại tất cả' : 'Lặp lại: tắt';
+    repeatBtn.title = label;
+    repeatBtn.setAttribute('aria-label', label);
+  }
+  const volume = $('#player-volume');
+  if (volume && document.activeElement !== volume) volume.value = String(p.volume ?? 80);
+}
+
+function updatePlayIndicators() {
+  const p = state.player;
+  const currentPath = p.track ? p.track.path : '';
+  const setRow = (row, playBtn, active, playing, title) => {
+    row.classList.toggle('is-current', active);
+    row.classList.toggle('is-playing', active && playing);
+    if (playBtn) {
+      playBtn.innerHTML = active && playing ? ICONS.pause : ICONS.play;
+      playBtn.setAttribute('aria-label', `${active && playing ? 'Tạm dừng' : 'Phát'} ${title || ''}`.trim());
+    }
+  };
+  $$('[data-play-album]').forEach((btn) => {
+    const album = albumById(btn.dataset.playAlbum);
+    if (!album) return;
+    const inAlbum = Boolean(currentPath && (album.track_paths || []).includes(currentPath));
+    const playing = inAlbum && p.playing;
+    const icon = playing ? ICONS.pause : ICONS.play;
+    if (btn.classList.contains('play-fab')) {
+      btn.innerHTML = icon;
+      btn.setAttribute('aria-label', `${playing ? 'Tạm dừng' : 'Phát'} album ${album.album}`);
+      btn.title = playing ? 'Tạm dừng' : 'Phát album';
+    } else {
+      btn.innerHTML = `${icon}<span>${playing ? 'Tạm dừng' : 'Phát album'}</span>`;
+      btn.setAttribute('aria-label', `${playing ? 'Tạm dừng' : 'Phát'} album ${album.album}`);
+    }
+    btn.classList.toggle('is-playing', playing);
+  });
+  $$('[data-play-artist]').forEach((btn) => {
+    const artist = artistById(btn.dataset.playArtist);
+    if (!artist) return;
+    const inArtist = Boolean(currentPath && artist.tracks.some((track) => track.path === currentPath));
+    const playing = inArtist && p.playing;
+    const icon = playing ? ICONS.pause : ICONS.play;
+    if (btn.classList.contains('play-fab')) {
+      btn.innerHTML = icon;
+      btn.setAttribute('aria-label', `${playing ? 'Tạm dừng' : 'Phát'} nhạc của ${artist.name}`);
+      btn.title = playing ? 'Tạm dừng' : 'Phát tất cả';
+    } else {
+      btn.innerHTML = `${icon}<span>${playing ? 'Tạm dừng' : 'Phát tất cả'}</span>`;
+      btn.setAttribute('aria-label', `${playing ? 'Tạm dừng' : 'Phát'} nhạc của ${artist.name}`);
+    }
+    btn.classList.toggle('is-playing', playing);
+  });
+  $$('[data-play-album-track]').forEach((row) => {
+    const [albumId, indexRaw] = String(row.dataset.playAlbumTrack || '').split(':');
+    const album = albumById(albumId);
+    const track = album ? albumTracks(album)[Number(indexRaw)] : null;
+    const active = Boolean(currentPath && track && track.path === currentPath);
+    setRow(row, row.querySelector('.row-play-btn'), active, p.playing, track ? track.title : '');
+  });
+  $$('[data-play-artist-track]').forEach((row) => {
+    const [artistId, indexRaw] = String(row.dataset.playArtistTrack || '').split(':');
+    const artist = artistById(artistId);
+    const track = artist ? artist.tracks[Number(indexRaw)] : null;
+    const active = Boolean(currentPath && track && track.path === currentPath);
+    setRow(row, row.querySelector('.row-play-btn'), active, p.playing, track ? track.title : '');
+  });
+  $$('[data-play-song]').forEach((row) => {
+    const track = state.trackMap.get(row.dataset.playSong || '');
+    const active = Boolean(currentPath && track && track.path === currentPath);
+    setRow(row, row.querySelector('.row-play-btn'), active, p.playing, track ? track.title : '');
+  });
+}
+
+function updateWaveUI() {
+  if (!state.trackPath) return;
+  const track = (state.trackDetail && state.trackDetail.track) || state.trackMap.get(state.trackPath);
+  if (!track) return;
+  const p = state.player;
+  const isCurrent = Boolean(p.track && p.track.path === track.path);
+  const ratio = isCurrent ? playerProgress() : 0;
+  const clip = $('#wave-clip-rect');
+  if (clip) clip.setAttribute('width', (ratio * 660).toFixed(1));
+  const total = isCurrent ? playerDuration() : trackDurationSeconds(track);
+  const current = isCurrent ? Math.max(0, Number(p.currentTime) || 0) : 0;
+  const timeEl = $('#wave-time');
+  if (timeEl) timeEl.textContent = `${fmtDuration(current).replace(/^—$/, '0:00')} / ${fmtDuration(total).replace(/^—$/, '0:00')}`;
+  const btn = $('#track-inspector [data-action="play-toggle"]');
+  if (btn) {
+    const playing = isCurrent && p.playing;
+    btn.innerHTML = playing ? ICONS.pause : ICONS.play;
+    btn.setAttribute('aria-label', playing ? 'Tạm dừng phát' : 'Phát bài này');
+    btn.title = playing ? 'Tạm dừng' : 'Phát';
+  }
+}
+
+function queueForTrack(track) {
+  if (!track) return { queue: [], index: -1 };
+  if (track.album_id) {
+    const album = albumById(track.album_id);
+    if (album) {
+      const tracks = albumTracks(album);
+      const index = tracks.findIndex((item) => item.path === track.path);
+      if (index !== -1) return { queue: tracks, index };
+    }
+  }
+  const tracks = sortLibraryTracks((state.library && state.library.tracks) || []);
+  const index = tracks.findIndex((item) => item.path === track.path);
+  if (index !== -1) return { queue: tracks, index };
+  return { queue: [track], index: 0 };
+}
+
+function playerStart(queue, index) {
+  const p = state.player;
+  if (!queue || !queue.length) return;
+  const safeIndex = Math.max(0, Math.min(queue.length - 1, Number(index) || 0));
+  const track = queue[safeIndex];
+  if (!track) return;
+  p.queue = queue.slice();
+  p.index = safeIndex;
+  p.track = track;
+  p.currentTime = 0;
+  p.duration = trackDurationSeconds(track);
+  p.playing = true;
+  const token = {};
+  p.loadToken = token;
+  p.pendingSeek = null;
+  const audio = p.audio;
+  if (audio) {
+    try { audio.pause(); } catch (e) {}
+    audio.src = streamUrl(track.path);
+    audio.volume = Math.max(0, Math.min(1, (Number(p.volume) || 0) / 100));
+    try { audio.currentTime = 0; } catch (e) {}
+    const promise = audio.play();
+    if (promise && promise.catch) {
+      promise.catch((err) => {
+        if (p.loadToken !== token) return;
+        if (err && err.name === 'AbortError') return;
+        p.playing = false;
+        updatePlayerUI();
+        updatePlayIndicators();
+        updateWaveUI();
+        toast(`Không phát được “${track.title || track.filename}”: ${(err && (err.message || err.name)) || 'lỗi phát'}`, 'danger');
+      });
+    }
+  }
+  updatePlayerUI();
+  updatePlayIndicators();
+  updateWaveUI();
+}
+
+function playerPause() {
+  const p = state.player;
+  p.playing = false;
+  p.loadToken = {};
+  if (p.audio) {
+    try { p.audio.pause(); } catch (e) {}
+  }
+  updatePlayerUI();
+  updatePlayIndicators();
+  updateWaveUI();
+}
+
+function playerResume() {
+  const p = state.player;
+  if (!p.track) return;
+  p.playing = true;
+  const token = {};
+  p.loadToken = token;
+  const audio = p.audio;
+  if (audio) {
+    if (playerDuration() && (Number(p.currentTime) || 0) >= playerDuration() - 0.15) {
+      p.currentTime = 0;
+      try { audio.currentTime = 0; } catch (e) {}
+    }
+    audio.volume = Math.max(0, Math.min(1, (Number(p.volume) || 0) / 100));
+    const promise = audio.play();
+    if (promise && promise.catch) {
+      promise.catch((err) => {
+        if (p.loadToken !== token) return;
+        if (err && err.name === 'AbortError') return;
+        p.playing = false;
+        updatePlayerUI();
+        updatePlayIndicators();
+        updateWaveUI();
+        toast(`Không phát được “${p.track ? (p.track.title || p.track.filename) : ''}”: ${(err && (err.message || err.name)) || 'lỗi phát'}`, 'danger');
+      });
+    }
+  }
+  updatePlayerUI();
+  updatePlayIndicators();
+  updateWaveUI();
+}
+
+function playerToggle() {
+  const p = state.player;
+  if (!p.track) return;
+  if (p.playing) playerPause();
+  else playerResume();
+}
+
+function playerNext(auto = false) {
+  const p = state.player;
+  if (!p.queue.length) return;
+  const length = p.queue.length;
+  let nextIndex = p.index;
+  if (p.shuffle && length > 1) {
+    let guard = 0;
+    do { nextIndex = Math.floor(Math.random() * length); } while (nextIndex === p.index && guard++ < 20);
+  } else {
+    nextIndex = p.index + 1;
+    if (nextIndex >= length) {
+      if (p.repeat === 'all' || !auto) nextIndex = 0;
+      else {
+        p.playing = false;
+        p.currentTime = playerDuration();
+        if (p.audio) { try { p.audio.pause(); } catch (e) {} }
+        updatePlayerUI();
+        updatePlayIndicators();
+        updateWaveUI();
+        return;
+      }
+    }
+  }
+  playerStart(p.queue.slice(), nextIndex);
+}
+
+function playerPrev() {
+  const p = state.player;
+  if (!p.queue.length) return;
+  if ((Number(p.currentTime) || 0) > 5) {
+    seekPlayer(0);
+    return;
+  }
+  let prevIndex = p.index - 1;
+  if (prevIndex < 0) prevIndex = p.queue.length - 1;
+  playerStart(p.queue.slice(), prevIndex);
+}
+
+function toggleShuffle() {
+  const p = state.player;
+  p.shuffle = !p.shuffle;
+  updatePlayerUI();
+}
+
+function cycleRepeat() {
+  const p = state.player;
+  p.repeat = p.repeat === 'off' ? 'all' : p.repeat === 'all' ? 'one' : 'off';
+  updatePlayerUI();
+}
+
+function seekPlayer(ratio) {
+  const p = state.player;
+  if (!p.track) return;
+  const safe = Math.max(0, Math.min(1, Number(ratio) || 0));
+  const duration = playerDuration();
+  const target = duration * safe;
+  p.currentTime = target;
+  p.pendingSeek = null;
+  if (p.audio) {
+    if (p.audio.readyState >= 1) {
+      const max = Number.isFinite(p.audio.duration) && p.audio.duration > 0 ? p.audio.duration : target;
+      try { p.audio.currentTime = Math.max(0, Math.min(max, target)); } catch (e) {}
+    } else {
+      p.pendingSeek = target;
+    }
+  }
+  updatePlayerUI();
+  updateWaveUI();
+}
+
+function togglePlay() {
+  if (!state.trackPath) return;
+  const track = (state.trackDetail && state.trackDetail.track) || state.trackMap.get(state.trackPath);
+  if (!track) return;
+  const p = state.player;
+  if (p.track && p.track.path === track.path) {
+    playerToggle();
+    return;
+  }
+  const { queue, index } = queueForTrack(track);
+  playerStart(queue, index);
+}
+
+function playAlbum(albumId) {
+  const album = albumById(albumId);
+  if (!album) return;
+  const tracks = albumTracks(album);
+  if (!tracks.length) return;
+  const p = state.player;
+  if (p.track && tracks.some((track) => track.path === p.track.path)) {
+    playerToggle();
+    return;
+  }
+  playerStart(tracks, 0);
+}
+
+function playAlbumTrack(albumId, index) {
+  const album = albumById(albumId);
+  if (!album) return;
+  const tracks = albumTracks(album);
+  const track = tracks[index];
+  if (!track) return;
+  const p = state.player;
+  if (p.track && p.track.path === track.path) {
+    playerToggle();
+    return;
+  }
+  playerStart(tracks, index);
+}
+
+function playArtist(artistId) {
+  const artist = artistById(artistId);
+  if (!artist || !artist.tracks.length) return;
+  const p = state.player;
+  if (p.track && artist.tracks.some((track) => track.path === p.track.path)) {
+    playerToggle();
+    return;
+  }
+  playerStart(artist.tracks, 0);
+}
+
+function playArtistTrack(artistId, index) {
+  const artist = artistById(artistId);
+  if (!artist || !artist.tracks[index]) return;
+  const track = artist.tracks[index];
+  const p = state.player;
+  if (p.track && p.track.path === track.path) {
+    playerToggle();
+    return;
+  }
+  playerStart(artist.tracks, index);
+}
+
+function playSongByPath(path) {
+  const track = state.trackMap.get(path);
+  if (!track) return;
+  const p = state.player;
+  if (p.track && p.track.path === track.path) {
+    playerToggle();
+    return;
+  }
+  const list = state.songListQueue || [];
+  let queue = list;
+  let index = list.findIndex((item) => item.path === track.path);
+  if (index === -1) {
+    const fallback = queueForTrack(track);
+    queue = fallback.queue;
+    index = fallback.index;
+  }
+  if (index !== -1) playerStart(queue, index);
+}
+
+/* --------------------------------------------------------------------------
  * Track drawer (universal sidebar tool)
  * ------------------------------------------------------------------------ */
-function drawerHeadHtml(title, sub, extra = '') {
-  return `<div class="drawer-head">
-    <div>
-      <h2 class="drawer-title" id="drawer-title">${esc(title)}</h2>
-      <p class="drawer-sub">${esc(sub)}</p>
+function drawerHeadHtml(title, sub, extra = '', cover = '') {
+  return `<div class="insp-head">
+    ${cover}
+    <div class="insp-title-wrap">
+      <h2 id="inspector-title">${esc(title)}</h2>
+      <span class="muted">${esc(sub)}</span>
     </div>
     <div class="row">
       ${extra}
-      <button class="wt-button wt-small wt-icon wt-quiet" type="button" data-action="close-drawer" aria-label="Đóng chi tiết bài hát">×</button>
+      <button class="icon-btn insp-close" type="button" data-action="close-drawer" aria-label="Đóng chi tiết bài hát" title="Đóng">${ICONS.close}</button>
     </div>
   </div>`;
 }
@@ -2508,13 +3658,19 @@ function resetRenameState() {
   state.renameSaving = false;
 }
 
-function openDrawer() {
+function showInspectorPanel() {
   state.drawerOpen = true;
-  const shell = $('#app-shell');
-  if (shell) shell.classList.add('drawer-open');
-  const drawer = $('#track-drawer');
-  if (drawer) drawer.hidden = false;
+  const drawer = $('#track-inspector');
+  if (drawer) {
+    drawer.hidden = false;
+    drawer.setAttribute('aria-hidden', 'false');
+  }
+  document.body.classList.add('inspector-open');
   updateSidebar();
+}
+
+function openDrawer() {
+  showInspectorPanel();
   renderDrawer();
 }
 
@@ -2524,9 +3680,7 @@ function toggleDrawer() {
 }
 
 function browseTracks() {
-  const audio = $('#track-drawer audio');
-  if (audio) audio.pause();
-  state.drawerOpen = true;
+  showInspectorPanel();
   state.trackPath = null;
   state.trackDetail = null;
   state.drawerResult = null;
@@ -2535,22 +3689,13 @@ function browseTracks() {
   state.drawerPickerSearch = '';
   resetMetadataEditorState();
   resetRenameState();
-  const shell = $('#app-shell');
-  if (shell) shell.classList.add('drawer-open');
-  const drawer = $('#track-drawer');
-  if (drawer) drawer.hidden = false;
-  updateSidebar();
   renderDrawer();
 }
 
 function openTrack(path) {
   if (!path) return;
   if (!state.drawerOpen) state.lastFocusEl = document.activeElement;
-  state.drawerOpen = true;
-  const shell = $('#app-shell');
-  if (shell) shell.classList.add('drawer-open');
-  const drawer = $('#track-drawer');
-  if (drawer) drawer.hidden = false;
+  showInspectorPanel();
   state.trackPath = path;
   state.trackDetail = null;
   state.drawerResult = null;
@@ -2559,7 +3704,8 @@ function openTrack(path) {
   state.drawerTab = 'overview';
   resetMetadataEditorState();
   resetRenameState();
-  updateSidebar();
+  const drawer = $('#track-inspector');
+  if (drawer) drawer.scrollTop = 0;
   renderDrawer();
   loadTrackDetail(path);
 }
@@ -2583,12 +3729,13 @@ async function loadTrackDetail(path) {
 }
 
 function closeDrawer() {
-  const drawer = $('#track-drawer');
+  const drawer = $('#track-inspector');
   if (!state.drawerOpen && (!drawer || drawer.hidden)) return;
   const restoreFocus = Boolean(drawer && drawer.contains(document.activeElement));
-  if (drawer) drawer.hidden = true;
-  const audio = $('#track-drawer audio');
-  if (audio) audio.pause();
+  if (drawer) {
+    drawer.hidden = true;
+    drawer.setAttribute('aria-hidden', 'true');
+  }
   state.drawerOpen = false;
   state.trackPath = null;
   state.trackDetail = null;
@@ -2598,8 +3745,7 @@ function closeDrawer() {
   state.drawerPickerSearch = '';
   resetMetadataEditorState();
   resetRenameState();
-  const shell = $('#app-shell');
-  if (shell) shell.classList.remove('drawer-open');
+  document.body.classList.remove('inspector-open');
   updateSidebar();
   if (restoreFocus && state.lastFocusEl && document.contains(state.lastFocusEl)) {
     try { state.lastFocusEl.focus(); } catch (e) {}
@@ -2633,12 +3779,12 @@ function drawerPickerResultsHtml() {
 }
 
 function renderDrawerPicker(drawer) {
-  drawer.innerHTML = `${drawerHeadHtml('Công cụ bài hát', 'Nghe, chọn giữ, đổi tên và sửa metadata cho mọi trang')}
+  drawer.innerHTML = `${drawerHeadHtml('Chọn bài hát', 'Mở chi tiết để nghe, đổi tên và sửa metadata')}
     <div class="drawer-section stack-sm">
       <label class="field"><span>Tìm bài trong thư viện</span>
         <input id="drawer-picker-search" type="search" value="${esc(state.drawerPickerSearch)}" placeholder="Tên bài, nghệ sĩ, album, tệp…" autocomplete="off">
       </label>
-      <p class="field-help">Chọn một bài để mở trình nghe, đổi tên tệp và sửa metadata ngay trong sidebar. Sidebar vẫn mở khi chuyển trang.</p>
+      <p class="field-help">Chọn một bài để mở trình nghe, đổi tên tệp và sửa metadata. Bảng chi tiết vẫn mở khi chuyển trang và không làm dừng nhạc.</p>
     </div>
     <div id="drawer-picker-results">${drawerPickerResultsHtml()}</div>`;
 }
@@ -2696,7 +3842,7 @@ function renderDuplicateContext() {
       ${keeper ? `<span class="badge tone-ok">Đã chọn giữ: ${esc(keeper.split('/').pop())}</span>`
         : group.review_decision ? `<span class="badge tone-muted">${esc(decisionLabels[group.review_decision] || group.review_decision)}</span>` : ''}
     </div>
-    <p class="field-help">Bấm từng tệp để nghe trong sidebar rồi chọn bản giữ, đổi tên hoặc sửa metadata. Main view chỉ hiển thị danh sách.</p>
+    <p class="field-help">Bấm từng tệp để nghe thử rồi chọn bản giữ, đổi tên hoặc sửa metadata. Danh sách đầy đủ nằm ở Sắp xếp → Bài trùng.</p>
     <div class="dupe-file-list">
       ${files.map((file) => {
         const track = state.trackMap.get(file.path);
@@ -2722,7 +3868,7 @@ function renderDuplicateContext() {
       <button type="button" class="wt-button wt-small" data-action="start-rename" data-path="${esc(path)}">Đổi tên</button>
       <button type="button" class="wt-button wt-small" data-action="edit-metadata">Sửa metadata</button>
     </div>
-    ${kind === 'byte' ? '<p class="wt-meta">Bản trùng byte được lưu trữ an toàn ở tab Bài trùng.</p>' : ''}
+    <button type="button" class="btn small ghost" data-action="open-track-duplicates">Mở Sắp xếp → Bài trùng</button>
   </section>`;
 }
 
@@ -2799,68 +3945,83 @@ function drawerTrackSub(track) {
 }
 
 function renderDrawer() {
-  const drawer = $('#track-drawer');
+  const drawer = $('#track-inspector');
   if (!drawer) return;
   if (!state.drawerOpen) {
     drawer.hidden = true;
+    drawer.setAttribute('aria-hidden', 'true');
     return;
   }
   drawer.hidden = false;
+  drawer.setAttribute('aria-hidden', 'false');
   if (!state.trackPath) {
     renderDrawerPicker(drawer);
     return;
   }
-  const browseBtn = '<button type="button" class="wt-button wt-small" data-action="browse-tracks" title="Chọn bài khác trong sidebar">Đổi bài</button>';
+  const browseBtn = '<button type="button" class="btn small ghost" data-action="browse-tracks" title="Chọn bài khác">Đổi bài</button>';
   if (state.drawerLoading) {
     drawer.innerHTML = `${drawerHeadHtml('Đang tải…', 'Đọc metadata và kết quả đã lưu', browseBtn)}
-      <div class="empty-state"><span class="wt-spinner" aria-hidden="true"></span><p>Đang tải thông tin bài hát…</p></div>`;
+      <div class="empty-state"><span class="spinner" aria-hidden="true"></span><p>Đang tải thông tin bài hát…</p></div>`;
     return;
   }
   if (state.drawerError || !state.trackDetail) {
     drawer.innerHTML = `${drawerHeadHtml('Không mở được bài hát', state.trackPath || '', browseBtn)}
       <div class="empty-state danger"><p>${esc(state.drawerError || 'Không tìm thấy bài hát.')}</p>
-      <button class="wt-button" type="button" data-action="retry-track" data-path="${esc(state.trackPath || '')}">Thử lại</button></div>`;
+      <button class="btn" type="button" data-action="retry-track" data-path="${esc(state.trackPath || '')}">Thử lại</button></div>`;
     return;
   }
   const track = state.trackDetail.track;
   const result = state.drawerResult ?? state.trackDetail.result ?? null;
   state.drawerResult = result;
-  const quality = result && result.quality;
+  const quality = result && result.quality ? result.quality : track.quality;
+  const cover = `<span class="cover tiny ${artClass(track.path || track.title)}" aria-hidden="true">${coverInner(trackCoverPath(track), initials(track.title || track.filename), '♪')}</span>`;
+  const score = result && result.score != null ? Math.round(Number(result.score)) : (track.score != null ? Math.round(Number(track.score)) : null);
+  const verdictSummary = (quality && quality.summary) || '';
   const tabs = [
     ['overview', 'Tổng quan'],
     ['quality', 'Chất lượng'],
     ['spectrum', 'Phổ tần'],
   ];
   drawer.innerHTML = `
-    ${drawerHeadHtml(track.title, drawerTrackSub(track), browseBtn)}
-    <audio class="audio-player" controls preload="none" src="/api/stream?filepath=${encodeURIComponent(track.path)}"></audio>
-    <div class="badge-row">
+    ${drawerHeadHtml(track.title || track.filename, drawerTrackSub(track), browseBtn, cover)}
+    <div class="insp-verdict">
       ${qualityBadge(quality)}
-      <span class="badge tone-info">${esc(track.format_label)}</span>
-      ${result ? `<span class="badge tone-muted">Điểm ${result.score == null ? 'N/A' : esc(result.score)}</span>` : ''}
+      ${score != null ? `<span class="score-inline"><strong>${esc(score)}</strong>/100</span>` : ''}
+      ${verdictSummary ? `<span class="reason">${esc(verdictSummary)}</span>` : ''}
     </div>
-    <div class="row">
-      <button type="button" class="wt-button wt-primary" data-action="analyze-track" data-path="${esc(track.path)}" ${state.trackBusy ? 'disabled' : ''}>
-        ${state.trackBusy ? '<span class="wt-spinner" aria-hidden="true"></span>Đang phân tích…' : result ? 'Phân tích lại' : 'Phân tích chất lượng'}
+    <div class="insp-meta-line">
+      <span>${esc(track.format_label || '—')}</span>
+      <span>${esc(track.duration ? fmtDuration(track.duration) : '—')}</span>
+      <span>${esc(fmtBytes(track.size_bytes))}</span>
+      <span class="mono">${esc(track.filename || '')}</span>
+    </div>
+    <div class="insp-actions">
+      <button type="button" class="btn small primary" data-action="analyze-track" data-path="${esc(track.path)}" ${state.trackBusy ? 'disabled' : ''}>
+        ${state.trackBusy ? '<span class="spinner" aria-hidden="true"></span>Đang phân tích…' : (result ? 'Phân tích lại' : 'Phân tích chất lượng')}
       </button>
-      <button type="button" class="wt-button" data-action="tag-quality" data-path="${esc(track.path)}" ${state.trackBusy ? 'disabled' : ''}>Ghi tag chất lượng</button>
-      <button type="button" class="wt-button" data-action="tag-full" data-path="${esc(track.path)}" ${state.trackBusy ? 'disabled' : ''}>Đo &amp; ghi ReplayGain</button>
+      <button type="button" class="btn small" data-action="tag-quality" data-path="${esc(track.path)}" ${state.trackBusy ? 'disabled' : ''}>Ghi tag chất lượng</button>
+      <button type="button" class="btn small" data-action="tag-full" data-path="${esc(track.path)}" ${state.trackBusy ? 'disabled' : ''}>Đo &amp; ghi ReplayGain</button>
+      <button type="button" class="btn small ghost" data-action="revert-tag" data-path="${esc(track.path)}" ${state.trackBusy ? 'disabled' : ''}>Khôi phục tag gốc</button>
     </div>
-    <div class="drawer-section">
-      <div class="row-between">
-        <span class="wt-meta">Thao tác với tag đã sao lưu</span>
-        <button type="button" class="wt-button wt-small wt-danger-quiet" data-action="revert-tag" data-path="${esc(track.path)}" ${state.trackBusy ? 'disabled' : ''}>Khôi phục tag gốc</button>
+    <div class="wave-panel" aria-label="Nghe thử">
+      <button class="play-btn" type="button" data-action="play-toggle" aria-label="Phát bài này" title="Phát">${ICONS.play}</button>
+      <div class="wave-wrap">
+        ${waveformSvg(track)}
+        <div class="wave-meta">
+          <span id="wave-time">0:00 / ${fmtDuration(trackDurationSeconds(track)).replace(/^—$/, '0:00')}</span>
+          <span>Nghe từ /api/stream · bấm waveform để tua</span>
+        </div>
       </div>
     </div>
     <div id="drawer-dupe-context"></div>
-    <div class="tabs" role="tablist" aria-label="Chi tiết bài hát">
-      ${tabs.map(([key, label]) => `<button type="button" class="tab" role="tab" aria-selected="${state.drawerTab === key}" data-action="drawer-tab" data-tab="${key}">${label}</button>`).join('')}
+    <div class="segmented insp-tabs" role="tablist" aria-label="Chi tiết bài hát">
+      ${tabs.map(([key, label]) => `<button type="button" role="tab" class="${state.drawerTab === key ? 'active' : ''}" aria-selected="${state.drawerTab === key}" data-action="drawer-tab" data-tab="${key}">${label}</button>`).join('')}
     </div>
     <div id="drawer-tab-content" role="tabpanel"></div>`;
   renderDrawerBody();
   renderDuplicateContext();
+  updateWaveUI();
 }
-
 function renderRecognitionResults() {
   if (state.metadataRecognizing) {
     return `<div class="recognition-loading"><span class="wt-spinner" aria-hidden="true"></span><span class="wt-meta">Đang trích vân tay và so khớp âm thanh…</span></div>`;
@@ -3202,6 +4363,36 @@ function startRename() {
   }
 }
 
+function updatePlayerTrackPath(oldPath, newPath, filename = '') {
+  const p = state.player;
+  if (!oldPath || !newPath || oldPath === newPath) return false;
+  const nextFilename = filename || newPath.split('/').pop() || '';
+  let changed = false;
+  if (p.track && p.track.path === oldPath) {
+    p.track = { ...p.track, path: newPath, filename: nextFilename };
+    changed = true;
+  }
+  if (Array.isArray(p.queue)) {
+    p.queue = p.queue.map((item) => item.path === oldPath
+      ? { ...item, path: newPath, filename: nextFilename } : item);
+  }
+  if (!changed) return false;
+  if (p.audio) {
+    const position = Number(p.currentTime) || 0;
+    const wasPlaying = p.playing;
+    p.audio.src = streamUrl(newPath);
+    try { p.audio.currentTime = position; } catch (e) {}
+    if (wasPlaying) {
+      const promise = p.audio.play();
+      if (promise && promise.catch) promise.catch(() => {});
+    }
+  }
+  updatePlayerUI();
+  updatePlayIndicators();
+  updateWaveUI();
+  return true;
+}
+
 async function saveRename() {
   const path = state.trackPath;
   if (!path || state.renameSaving) return;
@@ -3241,6 +4432,14 @@ async function saveRename() {
     } else {
       state.renameSaving = false;
     }
+    updatePlayerTrackPath(path, res.new_path, res.filename || filename);
+    pushHistory(
+      `Đổi tên tệp thành ${res.filename || filename}`,
+      'Cùng thư mục hiện tại',
+      'organize-rollback',
+      'Hoàn tác đổi tên',
+      [{ from: path, to: res.new_path }]
+    );
     await refreshLibrary(true);
     await refreshDuplicatesIfLoaded();
     renderWorkspaceIfActive();
@@ -3281,7 +4480,7 @@ async function chooseDuplicateKeeper(el) {
       apply(state.duplicates.byte_duplicates);
     }
     renderDuplicateContext();
-    if (state.view === 'library' && state.libraryMode === 'duplicates') renderLibraryView();
+    if (state.view === 'organize' && state.organizeMode === 'duplicates') renderOrganizeView();
     toast(res.message || (filepath ? 'Đã chọn bản giữ.' : 'Đã bỏ chọn bản giữ.'), 'ok');
   } catch (e) {
     toast(e.message, 'danger');
@@ -3291,10 +4490,14 @@ async function chooseDuplicateKeeper(el) {
 function renderDrawerBody() {
   const container = $('#drawer-tab-content');
   if (!container || !state.trackDetail) return;
-  $$('#track-drawer .tab').forEach((btn) => btn.setAttribute('aria-selected', String(btn.dataset.tab === state.drawerTab)));
+  $$('#track-inspector [data-action="drawer-tab"]').forEach((btn) => {
+    const active = btn.dataset.tab === state.drawerTab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
   const track = state.trackDetail.track;
   const result = state.drawerResult ?? state.trackDetail.result ?? null;
-  const quality = result && result.quality;
+  const quality = (result && result.quality) || track.quality;
   if (state.drawerTab === 'spectrum') {
     const src = `/api/spectrogram?filepath=${encodeURIComponent(track.path)}`;
     container.innerHTML = `
@@ -3416,6 +4619,90 @@ function renderDrawerBody() {
     </div>`;
 }
 
+function openApplyModal() {
+  const plan = state.organizePlan;
+  if (!plan) return;
+  if (organizeMutationBlocked()) {
+    toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất.', 'warn');
+    return;
+  }
+  const readyItems = (plan.items || []).filter((item) => item.status === 'READY');
+  if (!readyItems.length) {
+    toast('Không có tệp nào sẵn sàng để áp dụng.', 'warn');
+    return;
+  }
+  const dests = new Set(readyItems.map((item) => item.dest_path.split('/')[0]).filter(Boolean));
+  const shown = readyItems.slice(0, 12);
+  const modal = $('#modal');
+  const content = $('#modal-content');
+  if (!modal || !content) return;
+  content.innerHTML = `
+    <h2 id="modal-title">Áp dụng kế hoạch sắp xếp?</h2>
+    <p>${readyItems.length} tệp sẽ được di chuyển/đổi tên vào ${dests.size} thư mục album. Không tệp nào bị ghi đè; journal được ghi trước mỗi lần di chuyển.</p>
+    <div class="modal-summary">
+      ${shown.map((item) => `<div><span>${esc(item.title || item.filename || item.original_path)}</span><span>${esc(item.dest_path || '')}</span></div>`).join('')}
+    </div>
+    ${readyItems.length > shown.length ? `<p class="modal-note">… và ${readyItems.length - shown.length} tệp khác.</p>` : ''}
+    <p class="modal-note">Tệp thiếu metadata và nhóm trùng đích chưa xử lý sẽ được bỏ qua. Có thể hoàn tác bất cứ lúc nào trong “Lịch sử &amp; hoàn tác”.</p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" data-close-modal>Huỷ</button>
+      <button class="btn primary" type="button" data-action="confirm-apply" data-count="${readyItems.length}">Áp dụng ${readyItems.length} tệp</button>
+    </div>`;
+  modal.hidden = false;
+  document.body.style.overflow = 'hidden';
+  const confirmBtn = $('[data-action="confirm-apply"]', content);
+  if (confirmBtn) confirmBtn.focus();
+}
+
+async function applyOrganizePlan() {
+  const plan = state.organizePlan;
+  if (!plan) return;
+  if (organizeMutationBlocked()) {
+    toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất.', 'warn');
+    return;
+  }
+  const ready = (plan.counts && plan.counts.READY) || 0;
+  const dests = new Set((plan.items || [])
+    .filter((item) => item.status === 'READY' && item.dest_path)
+    .map((item) => item.dest_path.split('/')[0])
+    .filter(Boolean));
+  closeModal();
+  state.organizeApplying = true;
+  renderOrganizeView();
+  try {
+    const res = await api('/api/organize/apply', { method: 'POST', body: { plan_id: plan.plan_id } });
+    const moved = Number(res.success_count != null ? res.success_count : ready) || ready;
+    const moves = (plan.items || [])
+      .filter((item) => item.status === 'READY' && item.original_path && item.dest_path)
+      .map((item) => ({ from: item.original_path, to: item.dest_path }));
+    if (moved > 0) {
+      moves.forEach((move) => updatePlayerTrackPath(move.from, move.to));
+      pushHistory(
+        `Sắp xếp ${moved} tệp · ${dests.size} thư mục album`,
+        'Đã ghi journal',
+        'organize-rollback',
+        'Hoàn tác sắp xếp',
+        moves
+      );
+    }
+    resetOrganizePlanState();
+    state.organizeMessage = {
+      tone: res.success ? 'success' : 'warn',
+      title: res.success ? 'Đã áp dụng sắp xếp' : 'Áp dụng một phần',
+      text: `${res.message || ''}${navidromeScanNote(res.navidrome_scan)}`,
+      errors: res.errors || [],
+    };
+    toast(`${res.message || 'Đã áp dụng.'}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'warn', 8000);
+    await refreshLibrary(true);
+  } catch (e) {
+    toast(e.message, 'danger');
+  } finally {
+    state.organizeApplying = false;
+    if (state.view === 'organize') renderOrganizeView();
+    else render();
+  }
+}
+
 /* --------------------------------------------------------------------------
  * Action handlers
  * ------------------------------------------------------------------------ */
@@ -3431,13 +4718,14 @@ async function runAction(action, el, event) {
       return;
     }
     case 'quality-filter': {
-      state.qualityFilter = el.dataset.filter;
+      state.qualityFilter = el.dataset.filter || 'all';
       state.qualityLimit = 100;
+      syncHash(true);
       renderQualityView();
       return;
     }
     case 'library-filter': {
-      state.libraryFilter = el.dataset.filter;
+      state.libraryFilter = el.dataset.filter || 'all';
       state.libraryUnassignedLimit = 12;
       state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
       state.libraryListLimit = LAZY_PAGE_SIZE.songs;
@@ -3446,20 +4734,17 @@ async function runAction(action, el, event) {
     }
     case 'show-more-unassigned':
       state.libraryUnassignedLimit += LAZY_PAGE_SIZE.unassigned;
-      renderLibraryGrid();
+      renderLibraryContent();
       return;
     case 'show-more-library-albums':
       state.libraryAlbumLimit += LAZY_PAGE_SIZE.albums;
-      renderLibraryGrid();
+      renderLibraryContent();
       return;
     case 'library-sort': {
       const sort = el.dataset.sort;
       if (!['az', 'za', 'recent'].includes(sort)) return;
       state.librarySort = sort;
       state.libraryListLimit = LAZY_PAGE_SIZE.songs;
-      $$('#view [data-action="library-sort"]').forEach((btn) => {
-        btn.setAttribute('aria-pressed', String(btn.dataset.sort === sort));
-      });
       renderLibrarySongs();
       return;
     }
@@ -3468,27 +4753,53 @@ async function runAction(action, el, event) {
       renderLibrarySongs();
       return;
     case 'set-library-mode': {
-      state.libraryMode = el.dataset.mode;
-      if (state.libraryMode === 'songs') state.libraryListLimit = LAZY_PAGE_SIZE.songs;
-      if (state.libraryMode === 'albums') state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
-      if (state.libraryMode === 'duplicates' && !state.duplicates && !state.duplicatesLoading) {
-        await loadDuplicates(false);
-        return;
-      }
+      const mode = el.dataset.mode || el.dataset.libraryMode;
+      if (!['albums', 'artists', 'songs'].includes(mode)) return;
+      state.libraryMode = mode;
+      state.albumId = null;
+      state.artistId = null;
+      if (mode === 'songs') state.libraryListLimit = LAZY_PAGE_SIZE.songs;
+      if (mode === 'albums') state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
+      state.libraryScroll = 0;
+      syncHash(true);
       renderLibraryView();
       return;
     }
+    case 'open-artist': {
+      const id = el.dataset.artist;
+      if (!id || !artistById(id)) return;
+      state.libraryScroll = window.scrollY;
+      state.artistId = id;
+      state.albumId = null;
+      state.libraryMode = 'artists';
+      syncHash();
+      render();
+      window.scrollTo(0, 0);
+      return;
+    }
+    case 'open-track-duplicates':
+      closeDrawer();
+      state.albumId = null;
+      state.artistId = null;
+      state.organizeMode = 'duplicates';
+      state.view = 'organize';
+      syncHash();
+      render();
+      window.scrollTo(0, 0);
+      return;
     case 'load-duplicates':
       await loadDuplicates(true);
       return;
     case 'duplicates-tab':
       state.duplicatesTab = el.dataset.tab;
       state.duplicatesVisibleCount = 30;
-      renderLibraryView();
+      if (state.view === 'organize' && state.organizeMode === 'duplicates') renderOrganizeView();
+      else renderLibraryView();
       return;
     case 'show-more-duplicates':
       state.duplicatesVisibleCount += 30;
-      renderLibraryView();
+      if (state.view === 'organize' && state.organizeMode === 'duplicates') renderOrganizeView();
+      else renderLibraryView();
       return;
     case 'archive-byte-dupes': {
       const group = state.duplicates && state.duplicates.byte_duplicates && state.duplicates.byte_duplicates[Number(el.dataset.index)];
@@ -3498,7 +4809,10 @@ async function runAction(action, el, event) {
       try {
         const res = await api('/api/duplicates/archive-byte-dupes', { method: 'POST', body: { files_to_archive: toArchive } });
         toast(`${res.message || 'Đã lưu trữ.'}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'warn');
-        if (res.archived_count) clearOrganizePlanForExternalChange();
+        if (res.archived_count) {
+          clearOrganizePlanForExternalChange();
+          pushHistory(`Lưu trữ ${res.archived_count} bản trùng byte`, 'Đã chuyển vào _Duplicates_Archive', 'rollback-dupes', 'Hoàn tác lưu trữ');
+        }
         await refreshLibrary(true);
         await loadDuplicates(true);
       } catch (e) { toast(e.message, 'danger'); }
@@ -3512,6 +4826,8 @@ async function runAction(action, el, event) {
         if (res.restored_count) clearOrganizePlanForExternalChange();
         await refreshLibrary(true);
         await loadDuplicates(true);
+        renderWorkspaceIfActive();
+        renderHistoryPanel();
       } catch (e) { toast(e.message, 'danger'); }
       return;
     }
@@ -3531,19 +4847,31 @@ async function runAction(action, el, event) {
       if (!id) return;
       state.libraryScroll = window.scrollY;
       state.albumId = id;
-      try { history.pushState({ albumId: id }, '', `#album=${encodeURIComponent(id)}`); } catch (e) {}
+      state.artistId = null;
+      state.view = 'library';
+      syncHash();
       render();
       window.scrollTo(0, 0);
       return;
     }
+    case 'library-back':
     case 'back-library': {
-      if (history.state && history.state.albumId === state.albumId) history.back();
-      else {
-        state.albumId = null;
-        try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
-        render();
-        window.scrollTo(0, state.libraryScroll || 0);
-      }
+      state.albumId = null;
+      state.artistId = null;
+      state.libraryScroll = state.libraryScroll || 0;
+      if (state.view !== 'library') state.view = 'library';
+      syncHash(true);
+      render();
+      window.scrollTo(0, state.libraryScroll || 0);
+      return;
+    }
+    case 'organize-mode': {
+      const mode = el.dataset.mode || el.dataset.organizeMode;
+      if (!['plan', 'duplicates'].includes(mode)) return;
+      state.organizeMode = mode;
+      state.organizeVisibleCount = LAZY_PAGE_SIZE.organize;
+      syncHash(true);
+      renderOrganizeView();
       return;
     }
     case 'scan-album': {
@@ -3584,7 +4912,7 @@ async function runAction(action, el, event) {
       renderQualityTable();
       return;
     case 'open-track':
-      openTrack(el.dataset.trackPath);
+      openTrack(el.dataset.trackPath || el.dataset.openTrack);
       return;
     case 'toggle-drawer':
       toggleDrawer();
@@ -3593,7 +4921,29 @@ async function runAction(action, el, event) {
       browseTracks();
       return;
     case 'close-drawer':
+    case 'close-inspector':
       closeDrawer();
+      return;
+    case 'player-toggle':
+      playerToggle();
+      return;
+    case 'player-prev':
+      playerPrev();
+      return;
+    case 'player-next':
+      playerNext(false);
+      return;
+    case 'player-shuffle':
+      toggleShuffle();
+      return;
+    case 'player-repeat':
+      cycleRepeat();
+      return;
+    case 'player-details':
+      if (state.player.track) openTrack(state.player.track.path);
+      return;
+    case 'play-toggle':
+      togglePlay();
       return;
     case 'start-rename':
       startRename();
@@ -3753,6 +5103,7 @@ async function runAction(action, el, event) {
     case 'organize-filter':
       state.organizeFilter = el.dataset.filter;
       state.organizeVisibleCount = LAZY_PAGE_SIZE.organize;
+      syncHash(true);
       renderOrganizeView();
       return;
     case 'organize-show-more':
@@ -3841,46 +5192,26 @@ async function runAction(action, el, event) {
         renderOrganizeBatchStatus();
       }
       return;
-    case 'organize-apply': {
-      const plan = state.organizePlan;
-      if (!plan) return;
-      if (organizeMutationBlocked()) {
-        toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất.', 'warn');
-        return;
-      }
-      const ready = (plan.counts && plan.counts.READY) || 0;
-      if (!confirm(`Áp dụng ${ready} thay đổi? Tệp sẽ được đổi tên/di chuyển, không ghi đè và có thể hoàn tác.`)) return;
-      state.organizeApplying = true;
-      renderOrganizeView();
-      try {
-        const res = await api('/api/organize/apply', { method: 'POST', body: { plan_id: plan.plan_id } });
-        resetOrganizePlanState();
-        state.organizeMessage = {
-          tone: res.success ? 'success' : 'warn',
-          title: res.success ? 'Đã áp dụng sắp xếp' : 'Áp dụng một phần',
-          text: `${res.message || ''}${navidromeScanNote(res.navidrome_scan)}`,
-          errors: res.errors || [],
-        };
-        toast(`${res.message || 'Đã áp dụng.'}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'warn', 8000);
-        await refreshLibrary(true);
-      } catch (e) {
-        toast(e.message, 'danger');
-      } finally {
-        state.organizeApplying = false;
-        if (state.view === 'organize') renderOrganizeView();
-      }
+    case 'organize-apply':
+      openApplyModal();
       return;
-    }
+    case 'confirm-apply':
+      await applyOrganizePlan();
+      return;
     case 'organize-rollback': {
       if (organizeMutationBlocked()) {
         toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất.', 'warn');
         return;
       }
       if (!confirm('Khôi phục các tệp về vị trí trước lần sắp xếp gần nhất?')) return;
+      const lastUndo = (state.historyLog || []).find((entry) => entry.action === 'organize-rollback' && entry.moves && entry.moves.length);
       state.organizeApplying = true;
       renderOrganizeView();
       try {
         const res = await api('/api/organize/rollback', { method: 'POST', body: {} });
+        if (res.restored_count && lastUndo) {
+          lastUndo.moves.forEach((move) => updatePlayerTrackPath(move.to, move.from));
+        }
         resetOrganizePlanState();
         state.organizeMessage = {
           tone: res.success ? 'success' : 'warn',
@@ -3890,11 +5221,13 @@ async function runAction(action, el, event) {
         };
         toast(`${res.message || 'Đã khôi phục.'}${navidromeScanNote(res.navidrome_scan)}`, res.success ? 'ok' : 'warn', 8000);
         await refreshLibrary(true);
+        renderHistoryPanel();
       } catch (e) {
         toast(e.message, 'danger');
       } finally {
         state.organizeApplying = false;
         if (state.view === 'organize') renderOrganizeView();
+        else renderWorkspaceIfActive();
       }
       return;
     }
@@ -3978,6 +5311,7 @@ async function runAction(action, el, event) {
         if (res.reverted_count) clearOrganizePlanForExternalChange();
         await refreshLibrary(true);
         render();
+        renderHistoryPanel();
       } catch (e) { toast(e.message, 'danger'); }
       return;
     }
@@ -4002,36 +5336,136 @@ async function runAction(action, el, event) {
  * ------------------------------------------------------------------------ */
 function bindEvents() {
   document.addEventListener('click', (event) => {
-    const nav = event.target.closest('[data-view]');
-    if (nav) {
-      setView(nav.dataset.view);
+    const target = event.target;
+
+    // History side panel.
+    if (target.closest('[data-close-panel]')) {
+      closePanels();
       return;
     }
-    const pill = event.target.closest('#navidrome-pill');
-    if (pill) {
-      setView('settings');
+    if (target.id === 'panel-backdrop') {
+      closePanels();
       return;
     }
-    const theme = event.target.closest('#theme-toggle');
-    if (theme) {
+    const panelBtn = target.closest('[data-panel]');
+    if (panelBtn) {
+      event.preventDefault();
+      openPanel(panelBtn.dataset.panel);
+      return;
+    }
+
+    // Modals / backdrop close.
+    if (target.id === 'spectrogram-modal') {
+      closeSpectrogram();
+      return;
+    }
+    if (target.id === 'modal') {
+      closeModal();
+      return;
+    }
+    if (target.closest('[data-close-modal]')) {
+      closeModal();
+      return;
+    }
+
+    // Top-level navigation and theme.
+    const routeBtn = target.closest('[data-route]');
+    if (routeBtn) {
+      event.preventDefault();
+      if (routeBtn.dataset.route === 'settings') navigate('settings');
+      else navigate(routeBtn.dataset.route, { fromNav: true });
+      return;
+    }
+    if (target.closest('#navidrome-pill')) {
+      navigate('settings');
+      return;
+    }
+    if (target.closest('#theme-toggle')) {
       toggleTheme();
       return;
     }
-    const actionEl = event.target.closest('[data-action]');
+
+    // Primary music playback triggers in the library gallery/player rows.
+    const playAlbumBtn = target.closest('[data-play-album]');
+    if (playAlbumBtn) {
+      event.preventDefault();
+      playAlbum(playAlbumBtn.dataset.playAlbum);
+      return;
+    }
+    const playArtistBtn = target.closest('[data-play-artist]');
+    if (playArtistBtn) {
+      event.preventDefault();
+      playArtist(playArtistBtn.dataset.playArtist);
+      return;
+    }
+    const playAlbumTrackEl = target.closest('[data-play-album-track]');
+    if (playAlbumTrackEl && !target.closest('.row-more')) {
+      event.preventDefault();
+      const [albumId, indexRaw] = String(playAlbumTrackEl.dataset.playAlbumTrack || '').split(':');
+      playAlbumTrack(albumId, Number(indexRaw));
+      return;
+    }
+    const playArtistTrackEl = target.closest('[data-play-artist-track]');
+    if (playArtistTrackEl && !target.closest('.row-more')) {
+      event.preventDefault();
+      const [artistId, indexRaw] = String(playArtistTrackEl.dataset.playArtistTrack || '').split(':');
+      playArtistTrack(artistId, Number(indexRaw));
+      return;
+    }
+    const playSongEl = target.closest('[data-play-song]');
+    if (playSongEl && !target.closest('.row-more')) {
+      event.preventDefault();
+      playSongByPath(playSongEl.dataset.playSong);
+      return;
+    }
+
+    // Explicit action buttons/links.
+    const actionEl = target.closest('[data-action]');
     if (actionEl) {
       event.preventDefault();
       runAction(actionEl.dataset.action, actionEl, event).catch((e) => toast(e.message || 'Lỗi thao tác', 'danger'));
       return;
     }
-    if (event.target.id === 'spectrogram-modal') {
-      closeSpectrogram();
+
+    // Generic track rows in quality tables.
+    const trackRow = target.closest('tr[data-track-path], [data-track-row]');
+    if (trackRow) {
+      if (target.closest('input, select, button, a, label')) return;
+      openTrack(trackRow.dataset.trackPath);
       return;
     }
-    const trackRow = event.target.closest('[data-track-path]');
-    if (trackRow) openTrack(trackRow.dataset.trackPath);
+
+    // Player progress seek.
+    if (target.closest('#player-progress')) {
+      const bar = target.closest('#player-progress');
+      if (!state.player.track) return;
+      const rect = bar.getBoundingClientRect();
+      if (!rect.width) return;
+      seekPlayer((event.clientX - rect.left) / rect.width);
+      return;
+    }
+
+    // Waveform seek inside the inspector.
+    if (target.closest('#waveform')) {
+      if (!state.trackPath) return;
+      const track = (state.trackDetail && state.trackDetail.track) || state.trackMap.get(state.trackPath);
+      if (!track) return;
+      const svg = target.closest('#waveform');
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
+      const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+      const p = state.player;
+      if (!p.track || p.track.path !== track.path) {
+        const { queue, index } = queueForTrack(track);
+        playerStart(queue, index);
+      }
+      seekPlayer(ratio);
+      return;
+    }
   });
 
   document.addEventListener('keydown', (event) => {
+    const target = event.target;
     if (event.key === 'Escape' && state.spectrogramPath) {
       event.preventDefault();
       closeSpectrogram();
@@ -4054,14 +5488,46 @@ function bindEvents() {
       }
       return;
     }
-    const target = event.target;
-    const editing = Boolean(target && (target.matches('input, textarea, select') || target.isContentEditable));
-    if (event.key === 'Escape' && state.drawerOpen && !editing) {
+    const editing = Boolean(target && target.matches && (target.matches('input, textarea, select') || target.isContentEditable));
+    if (event.key === 'Escape') {
+      const modal = $('#modal');
+      if (modal && !modal.hidden) {
+        event.preventDefault();
+        closeModal();
+        return;
+      }
+      const backdrop = $('#panel-backdrop');
+      if (backdrop && backdrop.classList.contains('show')) {
+        event.preventDefault();
+        closePanels();
+        return;
+      }
+      if (state.drawerOpen && !editing) {
+        event.preventDefault();
+        closeDrawer();
+        return;
+      }
+    }
+    if (target && target.id === 'player-progress' && state.player.track) {
+      const p = state.player;
+      const duration = playerDuration();
+      if (!duration) return;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        event.preventDefault();
+        const delta = event.key === 'ArrowRight' ? 5 : -5;
+        seekPlayer(((p.currentTime || 0) + delta) / duration);
+        return;
+      }
+      if (event.key === 'Home') { event.preventDefault(); seekPlayer(0); return; }
+      if (event.key === 'End') { event.preventDefault(); seekPlayer(1); return; }
+    }
+    if ((event.key === 'Enter' || event.key === ' ') && target && target.matches && target.matches('.gallery-track')) {
       event.preventDefault();
-      closeDrawer();
+      target.click();
       return;
     }
     if ((event.key === 'Enter' || event.key === ' ') && target && target.matches && target.matches('[data-track-path]')) {
+      if (target.closest('button, a, input, select, textarea')) return;
       event.preventDefault();
       openTrack(target.dataset.trackPath);
       return;
@@ -4076,8 +5542,7 @@ function bindEvents() {
       state.libraryUnassignedLimit = 12;
       state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
       state.libraryListLimit = LAZY_PAGE_SIZE.songs;
-      if (state.libraryMode === 'songs') renderLibrarySongs();
-      else renderLibraryGrid();
+      if (state.view === 'library' && !state.albumId && !state.artistId) renderLibraryContent();
     } else if (id === 'drawer-picker-search') {
       state.drawerPickerSearch = value;
       const results = $('#drawer-picker-results');
@@ -4086,6 +5551,7 @@ function bindEvents() {
       state.renameDraft = value;
     } else if (id === 'quality-search') {
       state.qualitySearch = value;
+      state.qualityLimit = 100;
       renderQualityTable();
     } else if (id === 'organize-search') {
       state.organizeSearch = value;
@@ -4097,10 +5563,14 @@ function bindEvents() {
       state.organizeFolder = value;
     } else if (id === 'organize-format') {
       state.organizeFormat = value;
+      updatePatternPreview();
     } else if (id === 'quality-folder') {
       state.qualityFolder = value;
       const preview = $('#quality-scope-preview');
       if (preview) preview.textContent = scanScopeLabel(value);
+    } else if (id === 'player-volume') {
+      state.player.volume = Number(value);
+      if (state.player.audio) state.player.audio.volume = Math.max(0, Math.min(1, state.player.volume / 100));
     } else if (id === 'settings-server-url') {
       ensureSettingsDraft().server_url = value;
     } else if (id === 'settings-username') {
@@ -4118,11 +5588,26 @@ function bindEvents() {
     const id = event.target.id;
     if (id === 'quality-mode') state.qualityMode = event.target.value;
     else if (id === 'quality-concurrency') state.qualityConcurrency = event.target.value;
-    else if (id === 'organize-quality-only') {
+    else if (id === 'quality-sort') {
+      state.qualitySort = event.target.value;
+      renderQualityTable();
+    } else if (id === 'library-filter') {
+      state.libraryFilter = event.target.value || 'all';
+      state.libraryUnassignedLimit = 12;
+      state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
+      state.libraryListLimit = LAZY_PAGE_SIZE.songs;
+      if (state.view === 'library' && !state.albumId && !state.artistId) renderLibraryContent();
+    } else if (id === 'library-sort-select') {
+      const sort = event.target.value;
+      if (['az', 'za', 'recent'].includes(sort)) {
+        state.librarySort = sort;
+        state.libraryListLimit = LAZY_PAGE_SIZE.songs;
+        renderLibrarySongs();
+      }
+    } else if (id === 'organize-quality-only') {
       state.organizeQualityOnly = event.target.checked;
       renderOrganizeGroups();
-    }
-    else if (id === 'rec-enabled') updateRecognitionSetting('enabled', event.target.checked);
+    } else if (id === 'rec-enabled') updateRecognitionSetting('enabled', event.target.checked);
     else if (id === 'rec-auto-index') updateRecognitionSetting('auto_index', event.target.checked);
     else if (id === 'rec-auto-recognize') updateRecognitionSetting('auto_recognize', event.target.checked);
     else if (id === 'rec-online') updateRecognitionSetting('online_lookup', event.target.checked);
@@ -4146,6 +5631,8 @@ function bindEvents() {
       toast('Đang xử lý thao tác sắp xếp khác; hãy đợi hoàn tất trước khi tạo kế hoạch mới.', 'warn');
       return;
     }
+    state.organizeFolder = ($('#organize-folder') || {}).value ?? state.organizeFolder;
+    state.organizeFormat = ($('#organize-format') || {}).value ?? state.organizeFormat;
     state.organizeBusy = true;
     resetOrganizePlanState();
     state.organizeMessage = null;
@@ -4171,21 +5658,17 @@ function bindEvents() {
     }
   });
 
-  window.addEventListener('popstate', (event) => {
-    if (event.state && event.state.albumId) {
-      state.view = 'library';
-      state.albumId = event.state.albumId;
-      render();
-    } else if (state.albumId) {
-      state.albumId = null;
-      state.view = 'library';
-      render();
-      window.scrollTo(0, state.libraryScroll || 0);
-    }
-  });
+  const handleLocationChange = () => {
+    const hash = location.hash || '';
+    if (hash === lastRoutedHash) return;
+    applyLocationHash();
+  };
+  window.addEventListener('popstate', handleLocationChange);
+  window.addEventListener('hashchange', handleLocationChange);
 }
 
 async function init() {
+  initPlayer();
   bindEvents();
   updateThemeLabel();
   try {
@@ -4194,23 +5677,10 @@ async function init() {
     renderFatal(e);
     return;
   }
-  let initialAlbum = null;
-  try {
-    const match = /^#album=(.+)$/.exec(window.location.hash || '');
-    if (match) initialAlbum = decodeURIComponent(match[1]);
-  } catch (e) {}
-  if (!initialAlbum && history.state && history.state.albumId) {
-    initialAlbum = history.state.albumId;
-  }
-  if (initialAlbum && state.albumMap.has(initialAlbum)) {
-    state.view = 'library';
-    state.albumId = initialAlbum;
-    document.title = 'Thư viện · Audio Tools';
-  } else {
-    state.view = 'quality';
-  }
-  render();
-  loadLatestJob();
+  applyLocationHash();
+  updatePlayerUI();
+  updatePlayIndicators();
+  updateWaveUI();
 }
 
 init();

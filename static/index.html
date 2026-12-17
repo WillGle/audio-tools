@@ -1,77 +1,138 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Audio Tools · Kiểm tra &amp; sắp xếp nhạc</title>
-    <meta name="description" content="Kiểm tra chất lượng nhạc, phát hiện fake Hi-Res và sắp xếp thư viện theo album cho homelab / Navidrome.">
+    <meta name="description" content="Kiểm tra chất lượng nhạc, phát hiện fake Hi-Res, nghe thư viện và sắp xếp album cho homelab / Navidrome.">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="stylesheet" href="tokens.css">
     <link rel="stylesheet" href="style.css">
     <script>
         (function () {
             try {
+                var params = new URLSearchParams(location.search);
+                var paramTheme = params.get('theme');
                 var saved = localStorage.getItem('audio-tools-theme');
                 var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-                var theme = saved || (dark ? 'dark' : 'light');
+                var theme = (paramTheme === 'light' || paramTheme === 'dark') ? paramTheme : (saved || (dark ? 'dark' : 'light'));
                 document.documentElement.setAttribute('data-theme', theme);
             } catch (e) {}
         })();
     </script>
 </head>
 <body>
-    <div class="app-shell" id="app-shell">
-        <header class="topbar" id="topbar">
+    <header class="topbar" id="topbar">
+        <div class="topbar-inner">
             <div class="brand">
                 <span class="brand-mark" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M3 12h2l2-7 4 14 3-9 2 2h5"></path>
                     </svg>
                 </span>
                 <span class="brand-name">Audio Tools</span>
             </div>
 
-            <nav class="primary-nav" aria-label="Điều hướng chính">
-                <button class="nav-item" data-view="quality" type="button">
-                    <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path><path d="M17 16l2 2 4-4"></path></svg>
-                    <span>Kiểm tra</span>
-                </button>
-                <button class="nav-item" data-view="organize" type="button">
-                    <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><path d="M8 13h8m-3-3 3 3-3 3"></path></svg>
-                    <span>Sắp xếp</span>
-                </button>
+            <nav class="tabs" aria-label="Điều hướng chính">
+                <button class="tab active" type="button" data-route="quality" aria-current="page">Kiểm tra</button>
+                <button class="tab" type="button" data-route="organize">Sắp xếp</button>
+                <button class="tab" type="button" data-route="library">Thư viện</button>
             </nav>
 
             <div class="topbar-actions">
-                <button class="topbar-link" id="nav-tools" type="button" data-action="toggle-drawer" aria-label="Mở công cụ bài hát" aria-expanded="false" title="Công cụ bài hát: nghe, đổi tên, sửa metadata">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"></path><path d="M4 14a2 2 0 0 1 2-2h1v6H6a2 2 0 0 1-2-2z"></path><path d="M20 14a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2z"></path></svg>
-                    <span>Công cụ</span>
+                <button class="navidrome-pill" id="navidrome-pill" type="button" title="Mở cài đặt kết nối Navidrome" aria-label="Navidrome chưa kết nối">
+                    <span class="status-dot" id="navidrome-dot" aria-hidden="true"></span>
+                    <span id="navidrome-pill-text" class="navidrome-label">Navidrome · Chưa kết nối</span>
                 </button>
-                <button class="topbar-link" id="nav-library" data-view="library" type="button" aria-label="Thư viện" title="Thư viện">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="17" cy="16" r="3"></circle></svg>
-                    <span>Thư viện</span>
+                <button class="topbar-link" id="history-button" type="button" data-panel="history" title="Lịch sử &amp; hoàn tác" aria-label="Lịch sử và hoàn tác">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l3 2"></path></svg>
+                    <span>Lịch sử</span>
                 </button>
-                <button class="icon-button" id="nav-settings" data-view="settings" type="button" aria-label="Cài đặt" title="Cài đặt">
+                <button class="icon-btn" id="theme-toggle" type="button" aria-label="Chuyển giao diện sáng/tối" title="Chuyển giao diện sáng/tối">
+                    <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>
+                    <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15.5A8.5 8.5 0 1 1 8.5 4a7 7 0 0 0 11.5 11.5z"></path></svg>
+                </button>
+                <button class="icon-btn" id="nav-settings" type="button" data-route="settings" title="Cài đặt" aria-label="Cài đặt">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>
                 </button>
-                <button class="icon-button" id="theme-toggle" type="button" aria-label="Chuyển giao diện sáng/tối" title="Chuyển giao diện sáng/tối">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>
-                </button>
-                <button id="navidrome-pill" class="navidrome-pill" type="button" title="Mở cài đặt kết nối Navidrome" aria-label="Navidrome chưa kết nối">
-                    <span class="status-dot" id="navidrome-dot" aria-hidden="true"></span>
-                    <span id="navidrome-pill-text" class="navidrome-pill-text">Navidrome · Chưa kết nối</span>
-                </button>
             </div>
-        </header>
+        </div>
+    </header>
 
-        <main class="main" id="main-content" tabindex="-1">
-            <div id="view" class="view">
-                <div class="empty-state" role="status">Đang tải thư viện…</div>
+    <main class="main" id="main-content">
+        <section class="view active" id="view" data-view="quality" tabindex="-1">
+            <div class="empty-state" role="status">Đang tải thư viện…</div>
+        </section>
+    </main>
+
+    <!-- Persistent track inspector: stays open across tabs while playback continues -->
+    <aside class="inspector" id="track-inspector" hidden aria-hidden="true" aria-label="Chi tiết bài hát"></aside>
+
+    <!-- Persistent music player -->
+    <footer class="player-bar" id="player-bar" hidden aria-label="Trình phát nhạc">
+        <div class="player-track">
+            <span class="cover tiny" id="player-cover" aria-hidden="true"><span class="cover-glyph" id="player-glyph">♪</span></span>
+            <div class="player-track-copy">
+                <strong id="player-title">—</strong>
+                <span class="muted" id="player-sub">Chưa phát bài nào</span>
             </div>
-        </main>
+        </div>
+        <div class="player-center">
+            <div class="player-controls" role="group" aria-label="Điều khiển phát">
+                <button class="player-icon-btn" type="button" id="player-shuffle-btn" data-action="player-shuffle" aria-label="Trộn bài" title="Trộn bài" aria-pressed="false">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l9 10h4"></path><path d="M4 17h3l2.6-2.8"></path><path d="M14 7h6"></path><path d="M17 4l3 3-3 3"></path><path d="M17 14l3 3-3 3"></path></svg>
+                </button>
+                <button class="player-icon-btn" type="button" data-action="player-prev" aria-label="Bài trước" title="Bài trước">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 6h2v12H7z"></path><path d="M19 6v12l-9-6z"></path></svg>
+                </button>
+                <button class="player-play-btn" type="button" id="player-play-btn" data-action="player-toggle" aria-label="Phát" title="Phát">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"></path></svg>
+                </button>
+                <button class="player-icon-btn" type="button" data-action="player-next" aria-label="Bài sau" title="Bài sau">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15 6h2v12h-2z"></path><path d="M5 6v12l9-6z"></path></svg>
+                </button>
+                <button class="player-icon-btn" type="button" id="player-repeat-btn" data-action="player-repeat" aria-label="Lặp lại: tắt" title="Lặp lại: tắt" data-repeat="off" aria-pressed="false">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3l3 3-3 3"></path><path d="M4 11V9a3 3 0 0 1 3-3h13"></path><path d="M7 21l-3-3 3-3"></path><path d="M20 13v2a3 3 0 0 1-3 3H4"></path></svg>
+                </button>
+            </div>
+            <div class="player-progress-row">
+                <span class="muted tabular" id="player-current-time">0:00</span>
+                <div class="player-progress" id="player-progress" role="slider" tabindex="0" aria-label="Tiến độ phát" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0:00 / 0:00"><span id="player-progress-fill"></span></div>
+                <span class="muted tabular" id="player-total-time">0:00</span>
+            </div>
+        </div>
+        <div class="player-right">
+            <button class="topbar-link" id="player-details-btn" type="button" data-action="player-details" title="Mở chi tiết kỹ thuật bài đang phát">Chi tiết</button>
+            <label class="player-volume" title="Âm lượng">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4h3l4 3V7L7 10z"></path><path d="M15 9a4 4 0 0 1 0 6"></path><path d="M17.5 6.5a8 8 0 0 1 0 11"></path></svg>
+                <input id="player-volume" type="range" min="0" max="100" value="80" aria-label="Âm lượng">
+            </label>
+        </div>
+    </footer>
+
+    <!-- History & undo panel -->
+    <div class="panel-backdrop" id="panel-backdrop"></div>
+    <aside class="side-panel" id="panel-history" aria-label="Lịch sử và hoàn tác" aria-hidden="true">
+        <div class="side-head">
+            <div>
+                <h2>Lịch sử &amp; hoàn tác</h2>
+                <p class="muted">Khôi phục thao tác gần nhất từ journal</p>
+            </div>
+            <button class="icon-btn" type="button" data-close-panel aria-label="Đóng lịch sử">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+            </button>
+        </div>
+        <div class="side-body" id="history-body"></div>
+    </aside>
+
+    <!-- Shared confirmation modal (organize apply) -->
+    <div class="modal-backdrop" id="modal" hidden>
+        <div class="modal-dialog" id="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+            <div id="modal-content"></div>
+        </div>
     </div>
 
-    <aside id="track-drawer" class="track-drawer" aria-labelledby="drawer-title" hidden></aside>
+    <!-- Spectrogram popup -->
     <div id="spectrogram-modal" class="modal-backdrop" hidden>
         <div class="spectrogram-dialog" role="dialog" aria-modal="true" aria-labelledby="spectrogram-modal-title">
             <div class="spectrogram-dialog-head">
@@ -89,6 +150,7 @@
             </div>
         </div>
     </div>
+
     <div id="toast-stack" class="toast-stack" role="status" aria-live="polite"></div>
 
     <script src="app.js"></script>
