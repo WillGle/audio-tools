@@ -275,3 +275,4 @@ def test_library_scan_groups_collaboration_album_and_reads_tags(audio_library, t
     assert album['album_artist'] == 'Various Artists'
     assert album['track_count'] == 2
     assert [t['title'] for t in snapshot['tracks']] == ['Bài C', 'Bài B']
+    assert all(track['mtime_ns'] > 0 and track['ctime_ns'] > 0 for track in snapshot['tracks'])

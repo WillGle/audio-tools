@@ -2142,6 +2142,29 @@ body.modal-open {
   font-size: var(--text-xs);
 }
 
+.library-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.library-badge-row {
+  margin-top: var(--space-1);
+}
+
+.library-more {
+  margin-top: var(--space-3);
+}
+
+.library-songs-table .cell-content {
+  min-width: 0;
+}
+
+.library-songs-table .cell-sub {
+  overflow-wrap: anywhere;
+}
+
 /* Duplicates */
 .duplicate-group {
   display: grid;

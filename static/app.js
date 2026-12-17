@@ -17,9 +17,11 @@ const state = {
   trackMap: new Map(),
   albumMap: new Map(),
   libraryMode: 'albums',
+  librarySort: 'az',
   libraryFilter: 'all',
   librarySearch: '',
   libraryUnassignedLimit: 12,
+  libraryListLimit: 200,
   libraryScroll: 0,
   albumId: null,
 
@@ -313,6 +315,7 @@ function refreshLiveQualityUI() {
     updateChipCounts('library-filter', counts);
     if (state.albumId) render();
     else if (state.libraryMode === 'albums') renderLibraryGrid();
+    else if (state.libraryMode === 'songs') renderLibrarySongs();
   }
 }
 
@@ -997,15 +1000,19 @@ function renderLibraryView() {
   const modeButtons = `
     <div class="segmented" role="group" aria-label="Chế độ xem thư viện">
       <button type="button" data-action="set-library-mode" data-mode="albums" aria-pressed="${state.libraryMode === 'albums'}">Album</button>
+      <button type="button" data-action="set-library-mode" data-mode="songs" aria-pressed="${state.libraryMode === 'songs'}">Bài hát</button>
       <button type="button" data-action="set-library-mode" data-mode="duplicates" aria-pressed="${state.libraryMode === 'duplicates'}">Bài trùng</button>
     </div>`;
+  const subtitle = state.libraryMode === 'duplicates'
+    ? 'Kiểm tra trùng byte, trùng tên và trùng metadata. Lưu trữ chỉ áp dụng cho bản trùng từng byte và có thể hoàn tác.'
+    : state.libraryMode === 'songs'
+      ? `${stats.total_tracks} tệp · ${fmtBytes(stats.total_bytes)}. Mọi tệp theo Artist — Album — Bài hát; sắp xếp A → Z, Z → A hoặc Mới thêm.`
+      : `${stats.total_albums} album · ${stats.total_tracks} bài · ${fmtBytes(stats.total_bytes)}. Album được gom theo album artist.`;
   $('#view').innerHTML = `
     <div class="page-head">
       <div>
         <h1>${state.libraryMode === 'duplicates' ? 'Bài trùng' : 'Thư viện'}</h1>
-        <p class="page-sub">${state.libraryMode === 'duplicates'
-          ? 'Kiểm tra trùng byte, trùng tên và trùng metadata. Lưu trữ chỉ áp dụng cho bản trùng từng byte và có thể hoàn tác.'
-          : `${stats.total_albums} album · ${stats.total_tracks} bài · ${fmtBytes(stats.total_bytes)}. Album được gom theo album artist.`}</p>
+        <p class="page-sub">${esc(subtitle)}</p>
       </div>
       <div class="page-actions">
         ${modeButtons}
@@ -1018,13 +1025,121 @@ function renderLibraryView() {
           <span class="wt-meta">Tìm album, bài hát, nghệ sĩ</span>
           <input id="library-search" type="search" value="${esc(state.librarySearch)}" placeholder="Tìm trong thư viện…">
         </label>
+        ${state.libraryMode === 'songs' ? `<div class="library-sort">
+          <span class="wt-meta">Sắp xếp</span>
+          <div class="segmented" role="group" aria-label="Sắp xếp danh sách bài hát">
+            <button type="button" data-action="library-sort" data-sort="az" aria-pressed="${state.librarySort === 'az'}">A → Z</button>
+            <button type="button" data-action="library-sort" data-sort="za" aria-pressed="${state.librarySort === 'za'}">Z → A</button>
+            <button type="button" data-action="library-sort" data-sort="recent" aria-pressed="${state.librarySort === 'recent'}">Mới thêm</button>
+          </div>
+        </div>` : ''}
       </div>
       <div class="chip-row" role="group" aria-label="Lọc chất lượng">${libraryFilterChipsHtml()}</div>
       <div class="row-between">
         <span class="wt-meta" id="library-count"></span>
       </div>
-      <div id="library-grid-container"></div>`}`;
-  if (state.libraryMode !== 'duplicates') renderLibraryGrid();
+      <div id="${state.libraryMode === 'songs' ? 'library-songs-container' : 'library-grid-container'}"></div>`}`;
+  if (state.libraryMode === 'duplicates') return;
+  if (state.libraryMode === 'songs') renderLibrarySongs();
+  else renderLibraryGrid();
+}
+
+function fmtTrackDate(ns) {
+  const value = Number(ns);
+  if (!Number.isFinite(value) || value <= 0) return '—';
+  const date = new Date(value / 1000000);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString('vi-VN');
+}
+
+function filteredLibraryTracks() {
+  const tracks = (state.library && state.library.tracks) || [];
+  const query = state.librarySearch.trim().toLowerCase();
+  return tracks.filter((track) => trackMatchesGroup(track, state.libraryFilter)
+    && (!query || libraryTrackHaystack(track).includes(query)));
+}
+
+function sortLibraryTracks(tracks) {
+  const collator = new Intl.Collator('vi', { sensitivity: 'base', numeric: true });
+  const artist = (track) => track.artist || track.album_artist || 'Chưa rõ nghệ sĩ';
+  const album = (track) => track.album || 'Chưa gắn album';
+  const title = (track) => track.title || track.filename || '';
+  const compareText = (a, b) => collator.compare(a || '', b || '');
+  const base = (a, b) => compareText(artist(a), artist(b))
+    || compareText(album(a), album(b))
+    || compareText(title(a), title(b))
+    || compareText(a.filename || '', b.filename || '')
+    || compareText(a.path || '', b.path || '');
+  const list = tracks.slice();
+  if (state.librarySort === 'recent') {
+    list.sort((a, b) => (Number(b.mtime_ns) || 0) - (Number(a.mtime_ns) || 0) || base(a, b));
+  } else if (state.librarySort === 'za') {
+    list.sort((a, b) => base(b, a));
+  } else {
+    list.sort(base);
+  }
+  return list;
+}
+
+function renderLibrarySongs() {
+  const container = $('#library-songs-container');
+  if (!container) return;
+  const sorted = sortLibraryTracks(filteredLibraryTracks());
+  const count = $('#library-count');
+  if (count) {
+    count.textContent = `${sorted.length} tệp · đang hiển thị ${Math.min(sorted.length, state.libraryListLimit)}`;
+  }
+  if (!sorted.length) {
+    container.innerHTML = `<div class="empty-state">
+      <h3>Không có bài phù hợp</h3>
+      <p>Thử xoá bộ lọc hoặc từ khoá tìm kiếm, hoặc làm mới thư viện nếu vừa thay đổi tệp.</p>
+    </div>`;
+    return;
+  }
+  const shown = sorted.slice(0, state.libraryListLimit);
+  const missingBadges = (track) => {
+    const badges = [];
+    if (track.has_title_tag === false) badges.push('<span class="badge tone-warn">Thiếu tên bài</span>');
+    if (track.has_artist_tag === false) badges.push('<span class="badge tone-warn">Thiếu nghệ sĩ</span>');
+    return badges.join('');
+  };
+  container.innerHTML = `
+    <div class="wt-surface table-wrap">
+      <table class="data-table responsive-table library-songs-table">
+        <thead><tr>
+          <th scope="col">Nghệ sĩ</th>
+          <th scope="col">Album</th>
+          <th scope="col">Bài hát</th>
+          <th scope="col">Định dạng</th>
+          <th scope="col">Chất lượng</th>
+          <th scope="col">Thêm</th>
+        </tr></thead>
+        <tbody>
+          ${shown.map((track) => `<tr class="clickable" data-track-path="${esc(track.path)}" tabindex="0" role="button" aria-label="Mở công cụ cho ${esc(track.title || track.filename)}">
+            <td data-label="Nghệ sĩ"><div class="cell-content">
+              <span class="cell-title">${esc(track.artist || 'Chưa rõ nghệ sĩ')}</span>
+              ${track.album_artist && track.album_artist !== track.artist ? `<span class="cell-sub">${esc(track.album_artist)}</span>` : ''}
+            </div></td>
+            <td data-label="Album"><div class="cell-content">
+              <span>${esc(track.album || 'Chưa gắn album')}</span>
+              ${track.year ? `<span class="cell-sub">${esc(track.year)}</span>` : ''}
+            </div></td>
+            <td data-label="Bài hát"><div class="cell-content">
+              <span class="cell-title">${esc(track.title || track.filename)}</span>
+              <span class="cell-sub mono">${esc(track.filename)}</span>
+              ${(!track.has_title_tag || !track.has_artist_tag) ? `<span class="badge-row library-badge-row">${missingBadges(track)}</span>` : ''}
+            </div></td>
+            <td data-label="Định dạng"><div class="cell-content nowrap">${esc(track.format_label)}</div></td>
+            <td data-label="Chất lượng"><div class="cell-content">${qualityBadge(track.quality)}</div></td>
+            <td data-label="Thêm"><div class="cell-content nowrap wt-meta">${fmtTrackDate(track.mtime_ns)}</div></td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+    ${sorted.length > shown.length ? `<div class="row library-more">
+      <button type="button" class="wt-button" data-action="show-more-library-songs">Hiển thị thêm ${Math.min(200, sorted.length - shown.length)} tệp</button>
+      <span class="wt-meta">Còn ${sorted.length - shown.length} tệp — dùng tìm kiếm để thu hẹp.</span>
+    </div>` : ''}`;
 }
 
 function renderLibraryGrid() {
@@ -3016,6 +3131,7 @@ async function runAction(action, el, event) {
     case 'library-filter': {
       state.libraryFilter = el.dataset.filter;
       state.libraryUnassignedLimit = 12;
+      state.libraryListLimit = 200;
       renderLibraryView();
       return;
     }
@@ -3023,8 +3139,24 @@ async function runAction(action, el, event) {
       state.libraryUnassignedLimit += 48;
       renderLibraryGrid();
       return;
+    case 'library-sort': {
+      const sort = el.dataset.sort;
+      if (!['az', 'za', 'recent'].includes(sort)) return;
+      state.librarySort = sort;
+      state.libraryListLimit = 200;
+      $$('#view [data-action="library-sort"]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.sort === sort));
+      });
+      renderLibrarySongs();
+      return;
+    }
+    case 'show-more-library-songs':
+      state.libraryListLimit += 200;
+      renderLibrarySongs();
+      return;
     case 'set-library-mode': {
       state.libraryMode = el.dataset.mode;
+      if (state.libraryMode === 'songs') state.libraryListLimit = 200;
       if (state.libraryMode === 'duplicates' && !state.duplicates && !state.duplicatesLoading) {
         await loadDuplicates(false);
         return;
@@ -3561,7 +3693,9 @@ function bindEvents() {
     if (id === 'library-search') {
       state.librarySearch = value;
       state.libraryUnassignedLimit = 12;
-      renderLibraryGrid();
+      state.libraryListLimit = 200;
+      if (state.libraryMode === 'songs') renderLibrarySongs();
+      else renderLibraryGrid();
     } else if (id === 'drawer-picker-search') {
       state.drawerPickerSearch = value;
       const results = $('#drawer-picker-results');

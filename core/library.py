@@ -184,7 +184,7 @@ def scan_library(root, analysis_results=None):
             **{k: item[k] for k in (
                 'path', 'filename', 'title', 'artist', 'album', 'year', 'track', 'disc',
                 'duration', 'codec', 'sample_rate', 'bit_depth', 'channels', 'size_bytes',
-                'format_class')},
+                'mtime_ns', 'ctime_ns', 'format_class')},
             'album_artist': album_artist, 'album_id': album_id,
             'has_title_tag': bool(item.get('has_title_tag')),
             'has_artist_tag': bool(item.get('has_artist_tag')),
