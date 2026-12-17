@@ -9,7 +9,7 @@ import sqlite3
 import threading
 import uuid
 
-from core.paths import vault_path
+from core.paths import vault_folder, vault_path
 from . import analyze, load_config, engine_signature
 from .models import Expectations
 from .process import AnalysisCancelled, ToolError, checkpoint
@@ -53,15 +53,14 @@ class AnalysisService:
 
     def resolve(self, value, directory=False):
         # Resolve symlinks and reject FIFOs/devices before any decoder is invoked.
-        if directory and value in ('', '.'):
-            path = self.root
-        else:
-            path = vault_path(self.root, value)
         if directory:
+            path = vault_folder(self.root, value)
             if not path.is_dir():
                 raise FileNotFoundError('Không tìm thấy thư mục')
-        elif not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
-            raise FileNotFoundError('Không tìm thấy tệp audio được hỗ trợ')
+        else:
+            path = vault_path(self.root, value)
+            if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
+                raise FileNotFoundError('Không tìm thấy tệp audio được hỗ trợ')
         return path
 
     def single(self, value, *, mode='BALANCED', expectations=None, reference=None, cancel=None, versions=None):

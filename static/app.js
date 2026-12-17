@@ -770,7 +770,7 @@ function renderQualityView() {
           </button>
         </div>
       </div>
-      <p class="field-help">Nhập đường dẫn tuyệt đối trong kho hoặc đường dẫn tương đối (ví dụ <span class="mono">Downloads</span>); quét cả thư mục con. Phạm vi: <strong id="quality-scope-preview">${esc(scanScopeLabel(state.qualityFolder))}</strong></p>
+      <p class="field-help">Nhập đường dẫn tuyệt đối trong kho hoặc đường dẫn tương đối (ví dụ <span class="mono">Downloads</span>); để trống hoặc nhập chính thư mục kho để quét toàn bộ. Quét cả thư mục con. Phạm vi: <strong id="quality-scope-preview">${esc(scanScopeLabel(state.qualityFolder))}</strong></p>
       <div id="job-slot"></div>
     </section>
 
@@ -1178,6 +1178,9 @@ function renderOrganizeView() {
   const recButtonLabel = recBusy ? 'Đang nhận diện…'
     : indexRunning ? 'Chromaprint đang lập chỉ mục…'
       : `Nhận diện thiếu metadata (${missingReview})`;
+  const planHint = plan && counts && counts.READY === 0
+    ? `<div class="notice info plan-hint"><span>Không có tệp nào cần di chuyển hoặc đổi tên.${counts.UNCHANGED ? ` ${counts.UNCHANGED} tệp đã đúng vị trí.` : ''}${counts.REVIEW ? ` ${counts.REVIEW} tệp Cần xem xét được giữ nguyên${missingReview ? ` (${missingReview} thiếu metadata)` : ''}; hãy bổ sung metadata rồi xem trước lại.` : ''}</span></div>`
+    : '';
   $('#view').innerHTML = `
     <div class="page-head">
       <div>
@@ -1193,7 +1196,7 @@ function renderOrganizeView() {
             <label class="field"><span>Thư mục cần sắp xếp (tuỳ chọn)</span>
               <input id="organize-folder" type="text" list="vault-folder-list" value="${esc(state.organizeFolder)}" placeholder="Ví dụ: Downloads hoặc /duong/dan">
               <datalist id="vault-folder-list">${libraryFolderOptions()}</datalist>
-              <span class="field-help">Nhập đường dẫn tuyệt đối trong kho hoặc tương đối; quét cả thư mục con.</span>
+              <span class="field-help">Để trống hoặc nhập chính thư mục kho để quét toàn bộ; cũng nhận đường dẫn tương đối hoặc tuyệt đối bên trong kho, quét cả thư mục con.</span>
             </label>
             <label class="field"><span>Mẫu tên file</span>
               <input id="organize-format" type="text" value="${esc(state.organizeFormat)}" list="organize-formats" maxlength="240" required>
@@ -1244,6 +1247,7 @@ function renderOrganizeView() {
               </button>
             </div>
           </div>
+          ${planHint}
           <div class="plan-tools">
             <div class="chip-row" role="group" aria-label="Lọc trạng thái">
               ${[['all', 'Tất cả'], ['READY', 'Sẵn sàng'], ['UNCHANGED', 'Đã đúng'], ['REVIEW', 'Cần xem xét'], ['CONFLICT', 'Trùng đích']].map(([key, label]) => `
@@ -1259,8 +1263,9 @@ function renderOrganizeView() {
           <div id="organize-batch-status"></div>
           <div id="organize-groups-container"></div>
         </div>` : `<div class="empty-state">
-          <h3>Chưa có bản xem trước</h3>
-          <p>Điền thông tin bên cạnh rồi bấm “Đọc metadata &amp; xem trước”. Chưa có tệp nào bị di chuyển cho đến khi bạn bấm Áp dụng.</p>
+          ${state.organizeBusy
+            ? '<span class="wt-spinner" aria-hidden="true"></span><h3>Đang đọc metadata…</h3><p>Đang tạo bản xem trước mới.</p>'
+            : '<h3>Chưa có bản xem trước</h3><p>Điền thông tin bên cạnh rồi bấm “Đọc metadata &amp; xem trước”. Chưa có tệp nào bị di chuyển cho đến khi bạn bấm Áp dụng.</p>'}
         </div>`}
       </section>
     </div>`;
@@ -2898,10 +2903,13 @@ function bindEvents() {
     event.preventDefault();
     if (state.organizeBusy) return;
     state.organizeBusy = true;
+    state.organizePlan = null;
     state.organizeMessage = null;
     state.organizeRecognizingPath = null;
     state.organizeRecognition = null;
     state.organizeBatch = null;
+    state.editPath = null;
+    state.editValue = '';
     renderOrganizeView();
     try {
       const folder = state.organizeFolder.trim();

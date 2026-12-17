@@ -16,7 +16,7 @@ from string import Formatter
 
 import mutagen
 
-from core.paths import vault_path
+from core.paths import vault_folder, vault_path
 from core.vault_tiering import AUDIO_EXTENSIONS, clean_name
 
 ROLLBACK_NAME = '.metadata_organize_rollback.json'
@@ -138,7 +138,7 @@ def _shared_artist(group_items):
 def metadata_plan(root, folder='', filename_format=DEFAULT_FILENAME_FORMAT):
     fields = validate_filename_format(filename_format)
     root = Path(root).resolve()
-    source = vault_path(root, folder) if folder.strip() not in ('', '.') else root
+    source = vault_folder(root, folder)
     if not source.is_dir():
         raise ValueError('Không tìm thấy thư mục trong kho nhạc')
 

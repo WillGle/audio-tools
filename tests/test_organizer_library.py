@@ -1,6 +1,7 @@
 import shutil
 from pathlib import Path
 
+import pytest
 from mutagen.flac import FLAC
 
 from core.library import scan_library
@@ -85,9 +86,19 @@ def test_absolute_folder_path_inside_vault_is_accepted(audio_library, tmp_path):
     plan = metadata_plan(tmp_path, str(downloads))
     assert plan['counts']['READY'] == 1
     assert plan['items'][0]['dest_path'] == 'Solo/Album/01 - Một.flac'
+    root_plan = metadata_plan(tmp_path, str(tmp_path))
+    assert root_plan['folder'] == ''
+    assert root_plan['total'] == 1
+    assert metadata_plan(tmp_path, '.')['folder'] == ''
     from core.audio_scoring.service import AnalysisService
     service = AnalysisService(tmp_path, tmp_path / 'cache.sqlite')
     assert service.resolve(str(downloads), directory=True) == downloads.resolve()
+    assert service.resolve(str(tmp_path), directory=True) == tmp_path.resolve()
+    assert service.resolve('', directory=True) == tmp_path.resolve()
+    with pytest.raises(ValueError):
+        service.resolve(str(tmp_path / '..'), directory=True)
+    with pytest.raises(ValueError):
+        metadata_plan(tmp_path, str(tmp_path / '..'))
 
 
 def test_library_scan_groups_collaboration_album_and_reads_tags(audio_library, tmp_path):

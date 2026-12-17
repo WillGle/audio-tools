@@ -42,3 +42,15 @@ def vault_path(root, value):
     if not path.is_relative_to(root) or path == root:
         raise ValueError('Đường dẫn phải nằm trong thư viện nhạc')
     return path
+
+
+def vault_folder(root, value):
+    """Resolve a folder inside the vault; the vault root itself is allowed."""
+    root = Path(root).resolve()
+    raw = str(value or '').strip()
+    if raw in ('', '.'):
+        return root
+    path = (root / raw).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError('Đường dẫn phải nằm trong thư viện nhạc')
+    return path

@@ -1227,6 +1227,10 @@ p {
   margin: 0;
 }
 
+.plan-hint {
+  margin: var(--space-4) var(--space-4) 0;
+}
+
 .plan-tools {
   padding: var(--space-4);
   display: grid;
