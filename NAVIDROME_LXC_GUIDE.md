@@ -87,7 +87,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now audio-tools
 ```
 
-Make sure the service user can read and write the music directory and the cache directory. Source installs need `ffmpeg`, `ffprobe`, `flac`, and optionally `chromaprint` (`fpcalc`) for song recognition and duplicate fingerprinting, plus `rsgain` for ReplayGain measurement.
+Make sure the service user can read and write the music directory and the cache directory. Source installs need `ffmpeg`, `ffprobe`, `flac`, and Chromaprint (`fpcalc`) for song recognition and duplicate fingerprinting, plus `rsgain` for ReplayGain measurement. Install `fpcalc` with `libchromaprint-tools` (Debian/Ubuntu) or `nix profile add nixpkgs#chromaprint` (NixOS); `start.sh` adds `~/.nix-profile/bin` and `~/.local/bin` to `PATH`, so user-profile installs are found without changing the service environment.
 
 ## Configure Navidrome in the UI
 
@@ -104,8 +104,10 @@ Use **Quét thư viện** to request a normal scan, tick **Quét đầy đủ kh
 ## Metadata editing and song recognition
 
 - Open a track in the track panel and go to **Tổng quan → Sửa metadata** to read tags directly from the file, inspect raw tags, and edit title, artist, album artist, album, track/disc, year, genre, and composer. Saving tag-only edits keeps the existing quality result attached.
-- If metadata is missing, click **Nhận diện bài hát** in the metadata editor. Audio Tools compares Chromaprint fingerprints against the local library index (build it in **Cài đặt → Nhận diện bài hát → Lập chỉ mục thư viện**).
-- With an optional AcoustID client key (Settings or `ACOUSTID_CLIENT_KEY`), files without a strong local match also query AcoustID. Only the fingerprint and duration are sent; audio files, filenames, and paths are not uploaded. Review candidates and click **Điền vào form** before saving.
+- Song recognition (Chromaprint) is enabled by default. At startup the app begins indexing tagged tracks in the background; the four toggles (`enabled`, `auto_index`, `auto_recognize`, `online_lookup`) live in **Cài đặt → Tính năng & nhận diện** and save immediately. Progress, indexed count, and a manual **Cập nhật chỉ mục** / **Lập chỉ mục thư viện** action are in the same card.
+- If metadata is missing, opening the metadata editor runs **Nhận diện bài hát** automatically when `auto_recognize` is on; you can also click the button manually. Candidates show source (`Thư viện` or `AcoustID`), match percentage, title/artist/album/year, and **Điền vào form**; review and save with **Lưu metadata**.
+- In **Sắp xếp**, `REVIEW` rows missing metadata have **Nhận diện Chromaprint** with inline candidates and **Điền metadata**; the plan header also offers **Nhận diện thiếu metadata (N)** with progress and **Dừng**, auto-filling strong matches (≥85%) and rebuilding the plan. Files are only moved when you click **Áp dụng**.
+- With an optional AcoustID client key (**Cài đặt → Tính năng & nhận diện → AcoustID client key** or `ACOUSTID_CLIENT_KEY`), files without a strong local match query AcoustID while **Tra AcoustID trực tuyến** is on (default). Only the fingerprint and duration are sent; audio files, filenames, and paths are not uploaded. Without a key, recognition stays fully offline.
 - Full details: [docs/song-recognition.md](docs/song-recognition.md).
 
 ## Smart playlists

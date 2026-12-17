@@ -37,7 +37,7 @@ A single compact top bar replaces the previous sidebar:
 - Primary navigation has two main workspaces: **Kiểm tra** (default) and **Sắp xếp**.
 - Right utilities: **Thư viện** link, Settings icon, theme icon, and Navidrome connection status pill.
 - **Thư viện** opens the album library and duplicate panel. It is a secondary workspace, not a third primary tab.
-- **Cài đặt** is an icon button opening vault info, song recognition config/index, Navidrome settings, smart playlists, and tag rollback. The recognition card shows `fpcalc` availability, indexed library count/progress, last index time, AcoustID configuration, a background **Lập chỉ mục thư viện** action, and the optional AcoustID client key field.
+- **Cài đặt** is an icon button opening a two-column settings layout: the left column stacks **Kho nhạc**, **Navidrome / Subsonic**, and **Ghi tag & hoàn tác**; the right column stacks **Tính năng & nhận diện** and **Smart Playlist**. The **Tính năng & nhận diện** card shows `fpcalc` availability and an overall status badge (`Sẵn sàng`, `Đang tắt`, `Thiếu fpcalc`), default-on inline toggles that save immediately (`Bật nhận diện bài hát (Chromaprint)`, `Tự động lập chỉ mục thư viện`, `Tự động nhận diện khi thiếu metadata`, `Tra AcoustID trực tuyến`), indexed track count and progress bar, last index time, and a background **Cập nhật chỉ mục** / **Lập chỉ mục thư viện** action. The optional AcoustID client key lives in a collapsed disclosure in the same card.
 - On small screens the top bar wraps into two rows: brand and utility icons on row 1, and a two-column segmented primary nav on row 2. Theme and status text collapse to icon/dot forms with accessible labels.
 
 The page placement is optimized for checking files and organizing albums:
@@ -56,6 +56,8 @@ The page placement is optimized for checking files and organizing albums:
 - The plan header holds the single primary **Áp dụng** action.
 - Plan rows are grouped by album artist and album.
 - Each plan row shows two labeled path boxes: **Hiện tại** (neutral, original path) and **Đề xuất** (accent-tinted proposed destination), plus the status badge, reason, and rename action. Unchanged proposals return to the neutral style.
+- `REVIEW` rows have an inline **Nhận diện Chromaprint** button (it runs automatically only in the metadata editor). Results expand beneath the row with source badge (`Thư viện` or `AcoustID`), match percentage, title/artist/album/year, and **Điền metadata**, which writes the candidate, refreshes the library, and rebuilds the plan.
+- When visible `REVIEW` rows are missing title or artist, the plan header shows **Nhận diện thiếu metadata (N)**. After confirmation it processes the filtered list one by one with a progress bar and **Dừng** button; candidates with ≥85% match are applied automatically, weaker matches are counted as not confident and left for manual review, and the plan rebuilds at the end. The buttons are disabled when recognition is off or `fpcalc` is unavailable, and the batch waits while the startup index is running.
 - On mobile the side panel and plan stack in one column.
 
 ### Thư viện and album focus
@@ -75,7 +77,7 @@ The track panel is a non-modal right-side panel opened from quality table rows, 
 - secondary actions: write quality tag, measure and write ReplayGain
 - separate quiet destructive section: restore original tag
 - tabs:
-  - **Tổng quan**: compact verdict summary and file metadata, plus **Sửa metadata** to load embedded tags directly from the file and edit title, artist, album artist, album, track/disc numbers, year, genre, and composer. Missing title shows a filename-based placeholder suggestion; a collapsible **Tag gốc trong tệp** viewer lists raw tags; unsupported/corrupt formats fall back to read-only raw metadata. The metadata editor also has **Nhận diện bài hát** (Chromaprint fingerprint match against the local index and optional AcoustID lookup); matching candidates show source, match percentage, title/artist/album/year and an **Điền vào form** button that fills the editable fields for review before saving.
+  - **Tổng quan**: compact verdict summary and file metadata, plus **Sửa metadata** to load embedded tags directly from the file and edit title, artist, album artist, album, track/disc numbers, year, genre, and composer. Missing title shows a filename-based placeholder suggestion; a collapsible **Tag gốc trong tệp** viewer lists raw tags; unsupported/corrupt formats fall back to read-only raw metadata. The metadata editor includes **Nhận diện từ âm thanh** with a **Nhận diện bài hát** button; when `Tự động nhận diện khi thiếu metadata` is on (default), recognition runs automatically if title or artist is empty, and a disabled notice replaces the controls when recognition is turned off. Matching candidates show source, match percentage, title/artist/album/year, and an **Điền vào form** button that fills the editable fields for review before saving.
   - **Chất lượng**: verdict evidence, score, coverage, confidences, measured parameters, warnings, rule-by-rule status, and a collapsed technical block (LUFS, true peak, LRA, DR, crest factor, bit usage)
   - **Phổ tần**: spectrogram thumbnail and an **Mở popup** button; clicking the image or button opens a centered popup dialog with zoom toggle, Escape-to-close, backdrop-to-close, focus return, and body scroll lock
 
@@ -89,6 +91,7 @@ The panel stays open when switching workspaces or opening albums. On viewports a
 - Toasts appear in the bottom-right with a close button and auto-dismiss.
 - Destructive actions ask for confirmation and are separated or styled quietly.
 - Active jobs poll once per second; recognition index progress polls every 1.5 seconds while running, and completed jobs stop polling and show export links.
+- Recognition toggles in Settings save immediately and update the status; inline organize recognition shows a loading state then candidates; batch recognition shows per-item counts, a progress bar, and a **Dừng** button; a summary notice and rebuilt plan follow completion.
 - Sorting and filtering keep input focus by updating only the table or list container where practical.
 
 ## Accessibility
@@ -106,7 +109,7 @@ The panel stays open when switching workspaces or opening albums. On viewports a
 ## Responsive layout
 
 - Desktop content max width is 1280 px with a sticky 56 px top bar.
-- At <= 900 px the top bar wraps, the organizer switches to one column, album hero and detail grids stack, and the track panel narrows with the viewport; at <= 520 px it becomes full width.
+- At <= 900 px the top bar wraps, the settings two-column grid stacks, the organizer switches to one column, album hero and detail grids stack, and the track panel narrows with the viewport; at <= 520 px it becomes full width.
 - Track tables switch from columns to labeled cards at <= 720 px, so verdicts and scores stay on screen without horizontal scrolling.
 - The organizer side panel is sticky on desktop with a viewport-bound max height and its own vertical scroll when content is taller than the screen.
 - The scan bar uses full-width mode and folder fields on phones; placeholders are short examples while the help text below explains path rules.

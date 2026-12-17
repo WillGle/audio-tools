@@ -25,6 +25,8 @@ app.py (FastAPI)
 Shared music directory (HIRES_VAULT_DIR) and cache directory (AUDIO_TOOLS_CACHE_DIR)
 ```
 
+At startup, the FastAPI lifespan calls `recognizer.auto_index_if_enabled()`. With the default-on `enabled` and `auto_index` settings and a working `fpcalc`, an incremental background fingerprint index starts without user action; `AUDIO_TOOLS_AUTO_INDEX=0` suppresses this for tests/maintenance. Organizer moves remap index paths, and metadata edits update indexed rows immediately.
+
 ## Backend modules
 
 | Path | Responsibility |
@@ -41,8 +43,8 @@ Shared music directory (HIRES_VAULT_DIR) and cache directory (AUDIO_TOOLS_CACHE_
 | `core/navidrome.py` | Subsonic ping, startScan, scan status, smart playlist files. |
 | `core/navidrome_config.py` | Server-side Navidrome settings stored with mode `0600`. |
 | `core/audiophile_engine.py` | Optional advanced diagnostics: DSD noise check, ReplayGain measurement, gapless check, full audit, album audit. |
-| `core/fingerprint.py` | `fpcalc` wrapper (raw and compact fingerprint output) and fingerprint comparison. |
-| `core/recognizer.py` | Background local fingerprint index, candidate matching, metadata suggestion fields, optional AcoustID lookup, recognition config persistence, index remapping after moves. |
+| `core/fingerprint.py` | `fpcalc` wrapper (raw and compact fingerprint output), fingerprint comparison, and executable discovery including `PATH`, `~/.nix-profile/bin`, and `~/.local/bin`. |
+| `core/recognizer.py` | Background local fingerprint index, candidate matching, metadata suggestion fields, optional AcoustID lookup, default-on recognition config/toggles, startup auto-index and stop support, index remapping after moves. |
 | `core/paths.py` | Resource root (including PyInstaller `_MEIPASS`), cache directory resolver, and path containment guard. |
 
 ## Packaging and launcher
@@ -72,11 +74,11 @@ Shared music directory (HIRES_VAULT_DIR) and cache directory (AUDIO_TOOLS_CACHE_
 The frontend keeps a small in-memory state object. The top bar has two primary workspaces (`Kiểm tra`, `Sắp xếp`) plus Library and Settings utilities:
 
 - `quality` (default): compact scan bar, slim job strip, filter chips, filtered track table.
-- `organize`: preview form and plan summary in a side panel, grouped plan and apply in the main area, inline filename edit, rollback.
+- `organize`: preview form and plan summary in a side panel, grouped plan and apply in the main area, inline filename edit, inline Chromaprint recognition on `REVIEW` rows, bulk missing-metadata recognition with progress/cancel, rollback.
 - `library` (secondary utility): album grid or duplicate panel. Selecting an album switches to a focus view and hides the top bar.
-- `settings` (secondary utility): vault info, Navidrome form, smart playlists, tag rollback, theme toggle.
+- `settings` (secondary utility): two-column card layout — left column for vault info, Navidrome form, and tag rollback; right column for default-on recognition toggles/progress and smart playlists; theme toggle.
 
-The track panel is a non-modal side panel with three tabs: overview, quality, and spectrum; the main view remains interactive while it is open. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, and `/api/tag/*` on demand, and the metadata editor loads `/api/metadata` and calls `/api/recognize` for fingerprint recognition (index status comes from `/api/recognize/status`). The spectrum tab opens a larger popup lightbox without leaving the app. The optional `/api/audiophile/audit` endpoint remains available for API callers even though the panel no longer shows an on-demand diagnostics section.
+The track panel is a non-modal side panel with three tabs: overview, quality, and spectrum; the main view remains interactive while it is open. It loads `/api/track`, `/api/spectrogram`, `/api/scoring/analyze`, and `/api/tag/*` on demand, and the metadata editor loads `/api/metadata` and calls `/api/recognize` for fingerprint recognition (index status comes from `/api/recognize/status`). Opening the metadata editor for a file missing title or artist auto-runs recognition when `auto_recognize` is on; settings toggles post to `/api/recognize/config`. The organizer view calls `/api/recognize` and `/api/metadata`, then reloads the preview with `/api/organize/preview`. The spectrum tab opens a larger popup lightbox without leaving the app. The optional `/api/audiophile/audit` endpoint remains available for API callers even though the panel no longer shows an on-demand diagnostics section.
 
 Browser history stores the opened album ID in `history.state` and `#album=<id>` so the back button returns to the library view.
 
@@ -91,7 +93,7 @@ All persistent state is under `AUDIO_TOOLS_CACHE_DIR`:
 | `duplicate_review.sqlite` | Duplicate review decisions and archive/restore journal. |
 | `scan_cache-<hash>.sqlite` | Incremental duplicate scan cache per vault. |
 | `navidrome.json` | Server-side Navidrome URL, username, password. Mode `0600`. |
-| `recognition.json` | Optional AcoustID client key saved from Settings. Mode `0600`. |
+| `recognition.json` | Optional AcoustID client key and feature toggles (`enabled`, `auto_index`, `online_lookup`, `auto_recognize`; all default `true`). Mode `0600`. |
 | `fingerprints.sqlite` | `fingerprints` (relative path, file stat, duration, raw Chromaprint ints) and `index_meta` (last index totals/timestamp) for local song recognition. |
 | `metadata_organize_plan.json` | Current preview plan waiting for apply. |
 | `spectrograms/` | Cached spectrogram PNG files. |
@@ -121,7 +123,7 @@ The vault itself stores `.metadata_organize_rollback.json` for organizer undo an
 - Organizer: `POST /api/organize/preview`, `/edit`, `/apply`, `/rollback`.
 - Duplicates: `GET /api/duplicates`, `POST /api/duplicates/archive-byte-dupes`, `/rollback`, `/decision`.
 - Tags and diagnostics: `POST /api/tag/apply`, `/batch`, `/revert`, `/rollback-all`; `POST /api/audiophile/audit`, `/audit-album`; `GET /api/fingerprint/info`; `POST /api/fingerprint/compare`.
-- Song recognition: `POST /api/recognize` (`filepath`, `online`), `GET /api/recognize/status`, `POST /api/recognize/index` (`force`), `POST/DELETE /api/recognize/config` (AcoustID client key; status includes config state). Local matching uses the `fingerprints.sqlite` index built from currently tagged library files; online lookup sends only fingerprint and duration to AcoustID when configured and no strong local match exists. Recognition resolves file paths through `vault_path` containment.
+- Song recognition: `POST /api/recognize` (`filepath`, `online`), `GET /api/recognize/status`, `POST /api/recognize/index` (`force`), `POST/DELETE /api/recognize/config` (AcoustID client key and feature toggles; status returns all toggle states). Local matching uses the `fingerprints.sqlite` index built from currently tagged library files; startup auto-indexes when enabled and `fpcalc` is available. Turning `enabled` or `auto_index` off stops a running index; turning them on starts an incremental index. Online lookup sends only fingerprint and duration to AcoustID when configured, `online_lookup` is on, and no strong local match exists. Recognition resolves file paths through `vault_path` containment and returns HTTP 400 when disabled.
 - Navidrome: `GET/POST/DELETE /api/navidrome/config`, `POST /api/navidrome/test`, `/scan`, `/scan-status`, `GET /api/navidrome/smart-playlists`, `POST /api/navidrome/smart-playlists/install`.
 
 `POST /api/analyze` is kept as a small compatibility endpoint that runs a BALANCED analysis and returns the result and quality verdict.

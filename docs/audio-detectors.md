@@ -1,6 +1,6 @@
 # Detectors and dependencies
 
-Audio scoring and local song identification run locally. No audio, hash, or fingerprint is uploaded during quality scans. Song identification is local by default; only when the user configures an AcoustID client key (Settings or `ACOUSTID_CLIENT_KEY`) and no strong local match exists does the app send the Chromaprint fingerprint and duration to AcoustID — never the audio file or its path.
+Audio scoring and local song identification run locally. No audio, hash, or fingerprint is uploaded during quality scans. Song identification is enabled by default locally: the background index of tagged library tracks starts automatically at startup (toggle `auto_index` in Settings). Only when the user configures an AcoustID client key (Settings or `ACOUSTID_CLIENT_KEY`) and a recognition request has no strong local match does the app send the Chromaprint fingerprint and duration to AcoustID — never the audio file or its path. Turning off **Tra AcoustID trực tuyến** or removing the key keeps recognition offline-only.
 
 ## Tools
 

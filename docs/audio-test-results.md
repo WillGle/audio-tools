@@ -11,9 +11,9 @@ uv sync --extra dev
 uv run pytest -q
 ```
 
-Current result: **57 passed**.
+Current result: **59 passed**.
 
-Environment used for the latest run: Linux x86_64, Python 3.13, FFmpeg/ffprobe 8.1.3, FLAC 1.5.0, without `rsgain` or `fpcalc` in PATH. Tests requiring optional tools gracefully skip or report missing tools; recognition tests mock `fpcalc` and AcoustID HTTP responses, and the real `fpcalc` path was verified separately in the Docker image (see below).
+Environment used for the latest run: Linux x86_64 (NixOS development host), Python 3.13, FFmpeg/ffprobe 8.1.3, FLAC 1.5.0. Chromaprint `fpcalc` 1.6.0 and `rsgain` were installed in the user Nix profile; pytest recognition tests mock `fpcalc` and AcoustID HTTP responses instead of depending on host tools, and tests requiring optional tools not on `PATH` gracefully skip or report missing tools. Real `fpcalc` flows were verified separately with local Playwright and in the Docker image (see below).
 
 Coverage includes:
 
@@ -35,6 +35,8 @@ Coverage includes:
   - read existing tags when title is missing, validation, write/clear fields, keep quality results attached
   - local fingerprint index skips untagged files, matches an untagged file against a tagged library copy at 100%, updates on metadata edit and organizer move remap
   - AcoustID HTTP request/response parsing, candidate fields, fingerprint-only payload, invalid key validation, config persistence and deletion
+  - default-on recognition config and toggles, toggles preserved when saving/clearing the AcoustID key, disabled recognition returning HTTP 400
+  - automatic startup index when enabled, skipped when `auto_index` or `enabled` is off, `AUDIO_TOOLS_AUTO_INDEX=0` test override
   - online lookup skipped on strong local match; network errors are reported without hiding local results
   - desktop launcher config, port selection, bundled-tool PATH, health identification, PyInstaller resource root
 - library and organizer:
@@ -91,7 +93,9 @@ The new UI was checked in headless Chromium with Playwright at desktop and mobil
 - no console or page errors after favicon and cover handling fixes
 - table scrolls inside its wrapper on small screens
 - all buttons and inputs have visible text or accessible names
-- font stacks prefer Vietnamese-capable fonts and organizer path boxes use the sans stack; the recognition flow (Settings index → metadata editor **Nhận diện bài hát** → **Điền vào form** → save) was verified end-to-end with real Chromaprint in the Docker image at 1440 px and 390 px with zero page errors and zero mobile overflow
+- font stacks prefer Vietnamese-capable fonts and organizer path boxes use the sans stack
+- latest recognition flow with real Chromaprint (`fpcalc` 1.6.0) in a temporary vault: startup auto-indexed the tagged library track; all four Settings toggles were checked by default; Settings rendered as two top-aligned columns on desktop with zero horizontal overflow at 390 px; the metadata editor auto-recognized an untagged copy at 100%; Organize per-row **Nhận diện Chromaprint** → **Điền metadata** and bulk **Nhận diện thiếu metadata** both applied metadata (2/2) and rebuilt the plan; zero console or page errors
+- an earlier recognition flow (index → metadata editor **Nhận diện bài hát** → **Điền vào form** → save) was also verified end-to-end with real Chromaprint in the Docker image at 1440 px and 390 px
 
 Static checks also run in CI:
 
@@ -109,8 +113,8 @@ python scripts/check_ui.py
 - Docker lifecycle script tested locally with an isolated home/project: `install`, `status`, `update` (cache backup archive created), `uninstall` (music and cache volume kept), reinstall reattaching the volume, and `uninstall --purge --yes` (cache volume removed, music kept).
 - PowerShell 5.1 scripts, the PyInstaller spec, and the Inno Setup script are built and smoke-tested on `windows-latest` by `.github/workflows/build.yml` (self-test, headless server health, static page, synthetic WAV analysis, silent install, in-place upgrade, silent uninstall keeping data). They are not compiled on the Linux development host.
 - Both workflow YAML files and `docker-compose.yml` parse as valid YAML.
-- Real `fpcalc` recognition test inside the Docker image: indexed a tagged FLAC and matched an untagged copy of the same audio at 100%, returning title/artist/album/year fields.
-- Python test suite: 57 passed, including desktop launcher tests, metadata editor tests, and recognition tests.
+- Real `fpcalc` recognition test inside the Docker image: indexed a tagged FLAC and matched an untagged copy of the same audio at 100%, returning title/artist/album/year fields. The latest local Playwright smoke used the host-installed `fpcalc`; rebuild the Docker image to pick up the latest default-on toggles and organize-view recognition UI.
+- Python test suite: 59 passed, including desktop launcher tests, metadata editor tests, recognition config/default tests, and recognition tests.
 - The GitHub workflows run Python tests for 3.11 and 3.13, frontend checks, Docker build with health smoke check, multi-arch image publish to GHCR on main/tags, and Windows installer build/release attachment.
 
 ## Known limits

@@ -23,7 +23,7 @@ Steps:
 3. Set up `uv` with cache keyed by `uv.lock`.
 4. `uv sync --frozen --extra dev`.
 5. `python -m compileall -q app.py core run_desktop.py organize_library.py check_hires.py`.
-6. `uv run pytest -q` (scoring, organizer/library, metadata editor, song recognition with mocked `fpcalc`/AcoustID responses, desktop launcher, path safety).
+6. `uv run pytest -q` (scoring, organizer/library, metadata editor, default-on song-recognition config toggles and startup auto-index behavior, song recognition with mocked `fpcalc`/AcoustID responses, desktop launcher, path safety). API tests set `AUDIO_TOOLS_AUTO_INDEX=0` so importing the FastAPI app does not start a background index during unit tests.
 7. `uv run python check_hires.py` (help text smoke check).
 
 ### `frontend`
@@ -149,4 +149,4 @@ python -m pip install -r requirements.txt pyinstaller
 powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1 -Version 2.0.0
 ```
 
-The test suite needs `ffmpeg` and `flac` in `PATH`. `fpcalc` and `rsgain` are optional.
+The test suite needs `ffmpeg` and `flac` in `PATH`. `fpcalc` and `rsgain` are optional. API tests set `AUDIO_TOOLS_AUTO_INDEX=0` to avoid background indexing during test imports; the startup auto-index behavior itself is tested with a dedicated case using fake `fpcalc`.

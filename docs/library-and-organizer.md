@@ -63,7 +63,7 @@ Status values:
 
 `POST /api/organize/edit` lets the user change the filename for one item. The folder part stays fixed, the extension must stay the same, and the source file stamp must still match. The plan is refreshed and conflicts are checked again.
 
-The UI groups plan items by album artist and album so collaboration albums are visible as one group.
+The UI groups plan items by album artist and album so collaboration albums are visible as one group. On `REVIEW` rows missing title or artist, **Nhận diện Chromaprint** shows candidates inline and **Điền metadata** applies one then rebuilds the preview; the plan header's **Nhận diện thiếu metadata (N)** batch processes the filtered list with progress/cancel, auto-filling strong matches (≥85%). Files are still only moved by **Áp dụng**. See [song-recognition.md](song-recognition.md).
 
 ## Apply and rollback
 

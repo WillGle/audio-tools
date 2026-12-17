@@ -9,7 +9,7 @@ Main features:
 - **Focused UI**: a compact top bar centers on the two main workspaces (`Kiểm tra`, `Sắp xếp`), with Library and Settings as utilities. Opening an album hides the top bar for a focus view. Opening a track shows a non-modal side panel with metadata, quality evidence, a separate spectrum tab with popup viewer, playback, and tagging.
 - **UI3 design system**: neutral light/dark tokens with one blue action accent; colors, spacing, type sizes, radii, and elevation come from `static/tokens.css`. The OpenBranch green theme is not used.
 - **Metadata editor**: reads tags directly from the file (including a raw-tag viewer), shows a filename-based suggestion when the title tag is missing, and edits title, artist, album artist, album, track/disc numbers, year, genre, and composer for FLAC/MP3/M4A/DSF/WAV. Saving a tag-only change refreshes the library while keeping an existing quality result attached.
-- **Audio recognition (missing metadata)**: uses Chromaprint fingerprints to identify a song from its audio content. It matches against an indexed catalog of tagged tracks in the local library (offline), and can optionally query AcoustID/MusicBrainz when an AcoustID client key is configured. Results appear in the metadata editor with a **Điền vào form** button so you can review and save the tags. Local index builds in the background from Settings → Nhận diện bài hát. Only the fingerprint and duration are sent to AcoustID; audio is never uploaded.
+- **Audio recognition (missing metadata)**: uses Chromaprint fingerprints to identify a song from its audio content. It ships ready to use with default-on settings: the local index of tagged tracks builds in the background at startup, the metadata editor auto-recognizes files missing title/artist, and **Sắp xếp** offers **Nhận diện Chromaprint** on `REVIEW` rows plus bulk **Nhận diện thiếu metadata (N)** for missing metadata. Local matching is offline; an optional AcoustID/MusicBrainz lookup activates when an AcoustID client key is configured. Review candidates and click **Điền vào form** / **Điền metadata** before saving; the organize batch only auto-fills strong matches (≥85%), and the plan still requires **Áp dụng**. Only the fingerprint and duration are sent to AcoustID; audio is never uploaded.
 - **Existing features kept**: background scans with progress, cancel, and JSON/JSONL/CSV export; quality tags and ReplayGain tags when `rsgain` is installed; tag backup and rollback; duplicate review and archive; Chromaprint fingerprints; Navidrome/Subsonic connection and rescan requests.
 
 Quality verdicts are based on file evidence. A spectral cutoff or padding pattern is strong evidence, but it cannot prove the recording's master history. The UI uses labels such as "suspected upscale / fake Hi-Res" and shows the measured evidence instead of claiming absolute proof.
@@ -92,7 +92,7 @@ These tools must be in `PATH`:
 - `ffmpeg` and `ffprobe`: decode audio, measure EBU R128 loudness, and generate spectrograms.
 - `flac`: check FLAC frames and MD5.
 - `rsgain` >= 3.6 (optional): measure and write ReplayGain 2.0. Without it, the "Đo & ghi ReplayGain" action reports an error, but quality classification tags still work.
-- `fpcalc` from Chromaprint (optional for scoring, needed for song recognition): fingerprints and recording comparison. On Debian/Ubuntu, install `libchromaprint-tools`. It is bundled in the Docker image and Windows installer; for source installs install it to use **Nhận diện bài hát**.
+- `fpcalc` from Chromaprint (optional for scoring, needed for song recognition): fingerprints and recording comparison. On Debian/Ubuntu, install `libchromaprint-tools`; on NixOS, `nix profile add nixpkgs#chromaprint` (or use the `nix-shell` command below). `start.sh` adds `~/.nix-profile/bin` and `~/.local/bin` to `PATH`, so user-profile installs are discovered automatically. It is bundled in the Docker image and Windows installer; recognition is enabled by default once `fpcalc` is available.
 
 On NixOS:
 
@@ -117,6 +117,7 @@ Environment variables:
 | `AUDIO_TOOLS_CACHE_DIR` | `./cache` | SQLite databases, Navidrome config, rollback logs, spectrograms, and tag backups. |
 | `HOST` | `127.0.0.1` | Use `0.0.0.0` in a container or to allow LAN access. |
 | `PORT` | `5050` | HTTP port. |
+| `AUDIO_TOOLS_AUTO_INDEX` | `1` | Set `0` to skip the startup recognition index run (tests or maintenance) without changing the saved Settings toggle. |
 | `ACOUSTID_CLIENT_KEY` | unset | Optional. Enables online AcoustID lookup for song recognition; can also be saved in Settings. |
 
 The app has no built-in login. If it is reachable from a LAN or the internet, put it behind an authenticated reverse proxy (Authelia, Traefik, Caddy basic auth, etc.) or limit access to a trusted network.
@@ -185,6 +186,7 @@ Rules:
 - Files are never overwritten or re-encoded.
 - Discs numbered 2 or higher get a `D02 - ` prefix when `{disc}` is not in the pattern.
 - Preview supports per-track filename edits and conflict detection.
+- `REVIEW` rows missing title or artist can be recognized inline with **Nhận diện Chromaprint**; **Điền metadata** applies a candidate and rebuilds the preview. The plan header's **Nhận diện thiếu metadata (N)** button processes the filtered review list with progress and **Dừng**, auto-filling confirmed matches ≥85%. Recognition never moves files.
 - Apply only moves `READY` items and writes `.metadata_organize_rollback.json` before each move. **Khôi phục vị trí cũ** restores moves still in the journal.
 - Cover images, CUE files, and other sidecar files are not moved.
 - Quality results are remapped to new paths after apply and rollback.
@@ -217,7 +219,7 @@ uv run python -m tests.calibrate_audio /tmp/audio-fixtures /tmp/audio-results
 python check_hires.py "/path/to/track.flac" BALANCED
 ```
 
-The test suite generates synthetic audio in a temporary directory. It covers upscaled 96/192 kHz files, 24-bit padding, MP3/AAC transcodes, FLAC corruption, organizer grouping for collaboration albums, job persistence/export, metadata editing, local/AcoustID song recognition (mocked `fpcalc`/HTTP), desktop launcher behavior, and path safety.
+The test suite generates synthetic audio in a temporary directory. It covers upscaled 96/192 kHz files, 24-bit padding, MP3/AAC transcodes, FLAC corruption, organizer grouping for collaboration albums, job persistence/export, metadata editing, default-on recognition settings and startup auto-index behavior, local/AcoustID song recognition (mocked `fpcalc`/HTTP), desktop launcher behavior, and path safety.
 
 ## CI and Docker image
 
