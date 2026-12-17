@@ -19,6 +19,9 @@ def connect():
         CREATE TABLE IF NOT EXISTS archive_moves (
             id TEXT PRIMARY KEY, vault TEXT NOT NULL, original TEXT NOT NULL,
             destination TEXT NOT NULL, sha256 TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS keepers (
+            vault TEXT NOT NULL, group_key TEXT NOT NULL,
+            filepath TEXT NOT NULL, PRIMARY KEY(vault, group_key));
     ''')
     return conn
 
@@ -57,10 +60,42 @@ def group_key(root, kind, files):
 def apply_decisions(root, groups):
     with closing(connect()) as conn:
         decisions = dict(conn.execute('SELECT group_key,decision FROM decisions WHERE vault=?', (str(Path(root).resolve()),)))
+        keepers = dict(conn.execute('SELECT group_key,filepath FROM keepers WHERE vault=?', (str(Path(root).resolve()),)))
     for kind, entries in groups.items():
         for group in entries:
             group['review_key'] = group_key(root, kind, group['files'])
             group['review_decision'] = decisions.get(group['review_key'])
+            group['review_keeper'] = keepers.get(group['review_key'])
+
+
+def save_keeper(root, key, filepath):
+    """Persist the user's chosen keeper path for a duplicate review group."""
+    root = Path(root).resolve()
+    if not key:
+        raise ValueError('Thiếu mã nhóm trùng.')
+    chosen = None
+    if filepath not in (None, ''):
+        if not isinstance(filepath, str):
+            raise ValueError('Đường dẫn bản giữ không hợp lệ.')
+        chosen = str(vault_path(root, filepath).relative_to(root))
+    with _tiering_lock:
+        from core.dedup import scan_duplicates
+        report = scan_duplicates(root)
+        match = next((g for kind in ('name_duplicates', 'meta_duplicates', 'byte_duplicates')
+                      for g in report[kind] if g['review_key'] == key), None)
+        if match is None:
+            raise ValueError('Nhóm đã thay đổi; hãy quét lại trước khi lưu lựa chọn')
+        member_paths = {f if isinstance(f, str) else f['path'] for f in match['files']}
+        if chosen is not None and chosen not in member_paths:
+            raise ValueError('Tệp không thuộc nhóm trùng này.')
+        with closing(connect()) as conn:
+            if chosen is None:
+                conn.execute('DELETE FROM keepers WHERE vault=? AND group_key=?', (str(root), key))
+            else:
+                conn.execute('INSERT OR REPLACE INTO keepers VALUES (?,?,?)', (str(root), key, chosen))
+            conn.commit()
+    return {'success': True, 'group_key': key, 'review_keeper': chosen,
+            'message': 'Đã bỏ chọn bản giữ.' if chosen is None else 'Đã chọn bản giữ cho nhóm trùng.'}
 
 
 def save_decision(root, key, decision):

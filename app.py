@@ -531,6 +531,16 @@ class DuplicateDecisionRequest(BaseModel):
     decision: Optional[str] = None
 
 
+class DuplicateKeeperRequest(BaseModel):
+    group_key: str
+    filepath: Optional[str] = None
+
+
+class FileRenameRequest(BaseModel):
+    filepath: str
+    filename: str
+
+
 @app.get('/api/duplicates')
 def get_duplicates_report(refresh: bool = False):
     return scan_duplicates(ROOT_DIR, force_refresh=refresh)
@@ -559,6 +569,45 @@ def duplicate_decision(req: DuplicateDecisionRequest):
         raise HTTPException(status_code=409, detail=str(exc))
     invalidate_library()
     return {'success': True}
+
+
+@app.post('/api/duplicates/keeper')
+def duplicate_keeper(req: DuplicateKeeperRequest):
+    from core.duplicate_review import save_keeper
+    try:
+        return save_keeper(ROOT_DIR, req.group_key, req.filepath)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+# ---------------------------------------------------------------------------
+# File rename (sidebar tool)
+# ---------------------------------------------------------------------------
+@app.post('/api/files/rename')
+def rename_library_file(req: FileRenameRequest):
+    from core.file_ops import rename_file
+    raw = Path(req.filepath)
+    raw_path = raw if raw.is_absolute() else ROOT_DIR.resolve() / raw
+    if raw_path.is_symlink():
+        raise HTTPException(status_code=400, detail='Không đổi tên tệp qua symlink; hãy chọn tệp gốc.')
+    source = audio_path(req.filepath)
+    old_rel = str(source.relative_to(ROOT_DIR.resolve()))
+    try:
+        result = rename_file(ROOT_DIR, old_rel, req.filename)
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 409, detail=str(exc))
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f'Không đổi tên được tệp: {exc}')
+    moves = [(result['old_path'], result['new_path'])]
+    remap_analysis_results(moves)
+    try:
+        recognizer.remap_moved(moves)
+    except Exception:
+        pass
+    _organize_plan_file.unlink(missing_ok=True)
+    return finish_library_change(result, 1)
 
 
 # ---------------------------------------------------------------------------
