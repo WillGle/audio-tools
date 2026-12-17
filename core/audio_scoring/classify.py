@@ -4,9 +4,94 @@ The groups are practical labels for sorting a music library, not a claim about
 the original master.  A hi-res file is flagged when the decoded PCM itself
 shows upsampling padding or a clear band limit far below the container rate.
 """
+import re
+
 from .tools import is_lossless
 
 LOSSY_CODECS = {'mp3', 'aac', 'vorbis', 'opus', 'wmav1', 'wmav2', 'wmapro', 'ac3', 'eac3'}
+
+
+def _clean_decoder_error(line):
+    text = str(line or '').strip()
+    while text.startswith('['):
+        end = text.find(']')
+        if end < 0:
+            break
+        text = text[end + 1:].strip()
+    return re.sub(r'^stream \d+, offset (0x[0-9a-fA-F]+):\s*', r'offset \1: ', text).strip()
+
+
+def integrity_failure_details(result):
+    """Turn integrity measurements into a concrete, user-facing explanation."""
+    integrity = (result.get('rules') or {}).get('integrity') or {}
+    measurements = integrity.get('measurements') or {}
+    errors = [_clean_decoder_error(line) for line in (measurements.get('decode_errors') or []) if str(line).strip()]
+    flac = measurements.get('flac') or {}
+    decoded = int(measurements.get('decoded_frames') or 0)
+    total = int(flac.get('total_samples') or 0)
+    missing = max(0, total - decoded) if total and decoded else 0
+    tech = str(flac.get('technical_details') or '')
+    match = re.search(r'after processing (\d+) samples', tech)
+    processed = int(match.group(1)) if match else 0
+    partial = any('partial file' in line for line in errors)
+    sync_bad = any('invalid sync code' in line or 'invalid frame header' in line for line in errors)
+    overread = any('overread' in line for line in errors)
+    packet_bad = any('Error submitting packet' in line or 'Decoding error' in line for line in errors)
+    flac_fail = bool(flac.get('available') and flac.get('returncode', 0) > 0)
+    evidence = []
+
+    if total and decoded:
+        if missing:
+            evidence.append(f'Số mẫu giải mã: {decoded:,} / {total:,} (thiếu {missing:,})')
+        else:
+            evidence.append(f'Số mẫu giải mã: {decoded:,} / {total:,}')
+    elif total:
+        evidence.append(f'Tổng số mẫu theo header: {total:,}')
+
+    if total and decoded and missing:
+        summary = f'Tệp bị cắt cụt hoặc thiếu dữ liệu: giải mã {decoded:,}/{total:,} mẫu (thiếu {missing:,}).'
+    elif measurements.get('sample_count_mismatch'):
+        summary = 'Tệp bị cắt cụt hoặc thiếu dữ liệu so với header.'
+    elif partial:
+        offset = next((line for line in errors if 'partial file' in line), 'partial file')
+        evidence.append(f'Container: {offset}')
+        summary = 'Tệp bị cắt cụt (container báo partial file); không đọc được đầy đủ dữ liệu.'
+    elif sync_bad or flac_fail:
+        summary = 'Frame FLAC/âm thanh bị hỏng hoặc cắt cụt; trình giải mã mất đồng bộ frame.'
+    elif overread:
+        evidence.append('FFmpeg: overread — đọc quá cuối dữ liệu')
+        summary = 'Thiếu dữ liệu ở cuối tệp (bộ giải mã đọc vượt EOF); tệp có thể bị cắt cụt.'
+    elif packet_bad:
+        summary = 'Packet âm thanh bị hỏng hoặc thiếu dữ liệu; không giải mã hết được tệp.'
+    elif errors:
+        summary = f'Giải mã âm thanh thất bại: {errors[0][:180]}'
+    else:
+        summary = 'Giải mã, frame hoặc checksum thất bại; không nên giữ bản này mà không kiểm tra lại.'
+
+    if not partial and sync_bad:
+        evidence.append('FFmpeg: invalid sync code / invalid frame header')
+    if not overread:
+        for line in errors:
+            if any(key in line for key in ('partial file', 'invalid sync code', 'invalid frame header', 'overread')):
+                continue
+            item = f'FFmpeg: {line[:180]}'
+            if item not in evidence:
+                evidence.append(item)
+            if sum(entry.startswith('FFmpeg:') for entry in evidence) >= 3:
+                break
+    if flac_fail:
+        if 'LOST_SYNC' in tech:
+            evidence.append('flac -t: LOST_SYNC (mất đồng bộ frame)')
+        elif 'ERROR during decoding' in tech:
+            evidence.append('flac -t: giải mã thất bại')
+        else:
+            evidence.append(f'flac -t: mã lỗi {flac.get("returncode")}')
+        if processed and processed != decoded:
+            evidence.append(f'flac -t dừng sau {processed:,} mẫu')
+    if flac.get('available') and flac.get('header_md5') and not flac.get('checksum_verified'):
+        evidence.append('Checksum MD5 của FLAC không xác minh được')
+    evidence = list(dict.fromkeys(evidence))[:7]
+    return {'summary': summary, 'evidence': evidence}
 
 
 def infer_source_rate(cutoff_hz):
@@ -61,10 +146,10 @@ def classify(result):
     integrity = rules.get('integrity', {})
 
     if result.get('critical_failure') or integrity.get('status') == 'FAIL':
+        details = integrity_failure_details(result)
         return _quality(
             'INTEGRITY_FAIL', 'corrupt', 'Lỗi toàn vẹn', 'danger',
-            'Giải mã, frame hoặc checksum thất bại; không nên giữ bản này mà không kiểm tra lại.',
-            confidence='HIGH')
+            details['summary'], confidence='HIGH', evidence=details['evidence'])
 
     if not codec:
         return _quality('UNKNOWN', 'review', 'Chưa xác định', 'muted',

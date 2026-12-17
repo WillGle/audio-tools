@@ -70,6 +70,10 @@ def test_corruption_is_critical_and_absent_checksum_is_not(audio_library):
     assert r['critical_failure']
     assert r['verdict'] == 'INTEGRITY_FAIL'
     assert r['rules']['integrity']['status'] == 'FAIL'
+    quality = r['quality']
+    assert quality['code'] == 'INTEGRITY_FAIL'
+    assert 'cắt cụt' in quality['summary'] or 'thiếu' in quality['summary']
+    assert quality['evidence']
     assert not result(audio_library, 'missing_md5')['rules']['integrity']['measurements']['checksum_verified']
 
 

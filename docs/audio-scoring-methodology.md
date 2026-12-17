@@ -143,6 +143,8 @@ Metadata rule checks declared user expectations (codec, container, sample rate, 
 
 `quality.confidence` describes the strength of the verdict: `HIGH` for exact padding or a strong >=40 dB spectral boundary, otherwise `MEDIUM` or `LOW`. `assessment_confidence` describes score coverage. They are separate fields.
 
+For `INTEGRITY_FAIL`, the summary and evidence list are built from the integrity measurements instead of a generic message: truncated sample counts (for example decoded 9,736,704 of 9,740,732 samples), missing frames, `partial file` container errors, `invalid sync code` / `invalid frame header`, decoder overread, `flac -t` failures such as `LOST_SYNC`, and unverified FLAC MD5. These details are also derived on read for existing cached results, so old scans show the concrete reason without rescanning.
+
 ## Caching and jobs
 
 `AnalysisService` stores:

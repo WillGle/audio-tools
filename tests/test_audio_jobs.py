@@ -58,6 +58,27 @@ def test_jobs_persist_export_and_cache_invalidate(audio_library, tmp_path):
             assert (await client.post('/api/scoring/analyze', json={'filepath': 'valid_cd.flac', 'mode': 'BAD'})).status_code == 422
     asyncio.run(api_checks())
 
+def test_legacy_integrity_cache_is_enriched_on_read(audio_library, tmp_path):
+    import json
+    import sqlite3
+    root, _ = audio_library
+    svc = AnalysisService(root, tmp_path / 'integrity.sqlite')
+    job = svc.submit(['truncated.flac'], mode='BALANCED', concurrency=1)
+    assert wait_job(svc, job)['status'] == 'COMPLETED'
+    with sqlite3.connect(svc.db) as conn:
+        row = conn.execute("SELECT result FROM analysis_files WHERE filepath='truncated.flac'").fetchone()
+        data = json.loads(row[0])
+        data['quality']['summary'] = 'old generic summary'
+        data['quality']['evidence'] = []
+        conn.execute("UPDATE analysis_files SET result=? WHERE filepath='truncated.flac'", (json.dumps(data),))
+    enriched = svc.saved_result('truncated.flac')['quality']
+    assert enriched['summary'] != 'old generic summary'
+    assert enriched['evidence']
+    dashboard = svc.dashboard_results()['truncated.flac']['quality']
+    assert dashboard['summary'] == enriched['summary']
+    assert dashboard['evidence'] == enriched['evidence']
+
+
 def test_fast_preliminary_result_does_not_overwrite_canonical(audio_library, tmp_path):
     root, _ = audio_library
     svc = AnalysisService(root, tmp_path / 'fast.sqlite')

@@ -104,6 +104,7 @@ class AnalysisService:
                 data['cache_hit'] = False
                 if data['file_sha256'] != sha or (ref_sha and data.get('reference') and data['reference']['file_sha256'] != ref_sha):
                     raise ToolError('Tệp thay đổi trong lúc phân tích')
+            data = self._with_integrity_details(data)
             after = path.stat()
             if self._changed(before, after) or (ref and self._changed(ref_before, ref.stat())):
                 raise ToolError('Tệp thay đổi trong lúc phân tích')
@@ -133,10 +134,17 @@ class AnalysisService:
         finally:
             self.slots.release()
 
+    @staticmethod
+    def _with_integrity_details(result):
+        if result and (result.get('quality') or {}).get('code') == 'INTEGRITY_FAIL':
+            from .classify import integrity_failure_details
+            return {**result, 'quality': {**result['quality'], **integrity_failure_details(result)}}
+        return result
+
     def dashboard_results(self):
         with closing(self.connect()) as conn:
-            return {path: json.loads(result) for path, result in
-                    conn.execute("SELECT filepath,json_remove(result, '$.spectral', '$.mastering', '$.reference') FROM analysis_files")}
+            rows = conn.execute("SELECT filepath,json_remove(result, '$.spectral', '$.mastering', '$.reference') FROM analysis_files").fetchall()
+        return {path: self._with_integrity_details(json.loads(result)) for path, result in rows}
 
     def saved_result(self, value):
         path = self.resolve(value)
@@ -150,7 +158,7 @@ class AnalysisService:
         if (result.get('file_stat') != {'size_bytes': stat.st_size, 'mtime_ns': stat.st_mtime_ns, 'ctime_ns': stat.st_ctime_ns}
                 or result.get('engine_signature') != engine_signature() or result.get('rule_version') != self.config['version']):
             return None
-        return result
+        return self._with_integrity_details(result)
 
     @staticmethod
     def _changed(before, after):
@@ -409,7 +417,7 @@ class AnalysisService:
         out = []
         for seq, filepath, payload in rows:
             data = json.loads(payload)
-            result = data.get('result') or {}
+            result = self._with_integrity_details(data.get('result') or {})
             out.append({
                 'seq': seq,
                 'filepath': filepath,
