@@ -1,64 +1,48 @@
 /*
- * UI3-derived foundation layer.
- * Primitive values live only in this file; product surfaces consume semantic
- * tokens. Baseline palette/spacing/type/radius tokens follow the UI3 design
- * language (Figma UI3 kit constraints, not imported assets).
+ * UI3 design-language foundation tokens.
+ * Neutral surfaces, one blue action accent, semantic status tints.
+ * Raw color values exist only in this file; product CSS uses semantic tokens.
  */
 :root {
   color-scheme: light;
 
-  /* Core surfaces and text */
-  --background: #f6f7f3;
-  --foreground: #25322c;
+  --background: #f5f6f8;
+  --foreground: #1f2328;
   --paper: #ffffff;
-  --sidebar: #fafbf8;
-  --soft: #eaf2e7;
-  --board: #f0f3ec;
-  --warm: #fffdf7;
-  --muted: #626f66;
-  --line: #e3e8e0;
-  --interactive-border: #7c8d78;
-  --focus-ring: #527b4d;
-  --overlay: #25322c55;
+  --surface-muted: #f0f2f5;
+  --soft: #eaf2ff;
+  --muted: #5f6b7a;
+  --line: #dfe3e8;
+  --interactive-border: #98a2b3;
+  --focus-ring: #2563eb;
+  --overlay: #10182866;
 
-  /* Actions */
-  --accent: #166534;
-  --primary-background: #166534;
+  --accent: #1d4ed8;
+  --primary-background: #2563eb;
   --primary-foreground: #ffffff;
   --danger: #b42318;
-  --danger-dark: #fda29b;
   --danger-background: #b42318;
   --danger-foreground: #ffffff;
 
-  /* Status tints (pale tints distinguish state; always paired with text) */
-  --status-success-bg: #e7f3e9;
-  --status-success-fg: #14532d;
-  --status-success-border: #b7d8bf;
-  --status-warn-bg: #faf0da;
-  --status-warn-fg: #805b20;
-  --status-warn-border: #e7d3a8;
-  --status-danger-bg: #fde7e5;
+  --status-success-bg: #e8f5ed;
+  --status-success-fg: #166534;
+  --status-success-border: #b7dfc3;
+  --status-warn-bg: #fff5e1;
+  --status-warn-fg: #8a4b0f;
+  --status-warn-border: #f2d49b;
+  --status-danger-bg: #fdecea;
   --status-danger-fg: #991b1b;
-  --status-danger-border: #f0bcb7;
-  --status-info-bg: #e7eef8;
-  --status-info-fg: #1e4f8a;
-  --status-info-border: #bfd1e8;
-  --status-neutral-bg: #eceff0;
-  --status-neutral-fg: #4b5a52;
-  --status-neutral-border: #d6ddd8;
+  --status-danger-border: #f3b8b4;
+  --status-info-bg: #eaf2ff;
+  --status-info-fg: #1d4ed8;
+  --status-info-border: #bfd4fb;
+  --status-neutral-bg: #f0f1f3;
+  --status-neutral-fg: #475467;
+  --status-neutral-border: #d8dbe0;
 
-  /* Legacy semantic aliases kept for readable helpers */
-  --amber-foreground: #805b20;
-  --amber-background: #faf0da;
-  --warning-background: #fff3cd;
-  --warning-foreground: #493d12;
-  --warm-border: #e7dcc7;
-  --warm-foreground: #806329;
-  --board-grid: #d3ddd5;
-
-  /* Typography */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
   --text-xs: 12px;
   --text-sm: 14px;
   --text-base: 16px;
@@ -72,7 +56,6 @@
   --leading-normal: 1.5;
   --leading-relaxed: 1.75;
 
-  /* Spacing scale */
   --space-1px: 1px;
   --space-2px: 2px;
   --space-3px: 3px;
@@ -92,40 +75,36 @@
   --space-15: 60px;
   --space-24: 96px;
 
-  /* Radius scale */
   --radius-xs: 4px;
-  --radius-sm: 8px;
-  --radius-md: 9px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;
 
-  /* Controls, icons, elevation */
   --compact-control-height: 28px;
   --control-height: 40px;
   --control-height-touch: 44px;
   --icon-sm: 16px;
   --icon-md: 24px;
   --icon-stroke: 1.75;
-  --shadow-sm: 0 1px 2px #25322c0a;
-  --shadow: 0 15px 50px #25322c14;
+  --shadow-sm: 0 1px 2px #1018280d;
+  --shadow: 0 12px 36px #1018281a;
 
-  /* Layout tokens */
-  --layout-sidebar: 232px;
-  --layout-content: 1240px;
+  --layout-content: 1280px;
+  --layout-topbar-height: 56px;
+  --layout-side-panel: 320px;
   --layout-drawer: 500px;
-  --layout-cover-sm: 56px;
-  --layout-cover-lg: 160px;
-  --layout-form-max: 720px;
+  --layout-cover-sm: 48px;
+  --layout-cover-lg: 132px;
   --layout-reading: 720px;
-  --layout-stat-min: 148px;
   --layout-album-min: 168px;
   --layout-album-min-mobile: 132px;
-  --layout-field-min: 200px;
-  --layout-table-min: 640px;
+  --layout-field-min: 170px;
+  --layout-settings-min: 420px;
+  --layout-search: 240px;
+  --layout-table-min: 680px;
   --layout-toast: 360px;
-  --layout-path-col: 280px;
 
-  /* Layers */
   --z-content: 1;
   --z-raised: 2;
   --z-sticky: 10;
@@ -138,51 +117,40 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --background: #242b29;
-  --foreground: #cbd3ce;
-  --paper: #2c3431;
-  --sidebar: #28302d;
-  --soft: #324036;
-  --board: #28312c;
-  --warm: #34352d;
-  --muted: #a2aea7;
-  --line: #424d47;
-  --interactive-border: #84998c;
-  --focus-ring: #82a38c;
-  --overlay: #00000088;
+  --background: #18181b;
+  --foreground: #e4e4e7;
+  --paper: #222226;
+  --surface-muted: #27272b;
+  --soft: #1f2d44;
+  --muted: #a1a1aa;
+  --line: #3a3a40;
+  --interactive-border: #71717a;
+  --focus-ring: #60a5fa;
+  --overlay: #000000a6;
 
-  --accent: #9ab9a5;
-  --primary-background: #426b52;
+  --accent: #93c5fd;
+  --primary-background: #2563eb;
   --primary-foreground: #ffffff;
-  --danger: #fda29b;
-  --danger-dark: #fda29b;
-  --danger-background: #fda29b;
-  --danger-foreground: #242b29;
+  --danger: #fca5a5;
+  --danger-background: #b42318;
+  --danger-foreground: #ffffff;
 
-  --status-success-bg: #2f4034;
-  --status-success-fg: #b9dcc4;
-  --status-success-border: #4a6a55;
-  --status-warn-bg: #403c30;
-  --status-warn-fg: #e4d6ad;
-  --status-warn-border: #5c5541;
-  --status-danger-bg: #4a2d2b;
-  --status-danger-fg: #fda29b;
-  --status-danger-border: #70433f;
-  --status-info-bg: #2d3b4a;
-  --status-info-fg: #b8d0ee;
-  --status-info-border: #455f78;
-  --status-neutral-bg: #343d39;
-  --status-neutral-fg: #cbd3ce;
-  --status-neutral-border: #4a5650;
+  --status-success-bg: #1f3328;
+  --status-success-fg: #a7e3c0;
+  --status-success-border: #355a45;
+  --status-warn-bg: #3a2f1f;
+  --status-warn-fg: #f0d29d;
+  --status-warn-border: #5c4a2c;
+  --status-danger-bg: #422324;
+  --status-danger-fg: #fca5a5;
+  --status-danger-border: #6b3638;
+  --status-info-bg: #1f2d44;
+  --status-info-fg: #a8c8ff;
+  --status-info-border: #3c5178;
+  --status-neutral-bg: #2b2b30;
+  --status-neutral-fg: #d4d4d8;
+  --status-neutral-border: #45454d;
 
-  --amber-foreground: #c4b58f;
-  --amber-background: #403c30;
-  --warning-background: #403c30;
-  --warning-foreground: #e4d6ad;
-  --warm-border: #575344;
-  --warm-foreground: #e4d6ad;
-  --board-grid: #3a443e;
-
-  --shadow-sm: 0 1px 2px #00000030;
-  --shadow: 0 15px 50px #00000030;
+  --shadow-sm: 0 1px 2px #00000040;
+  --shadow: 0 12px 36px #00000066;
 }

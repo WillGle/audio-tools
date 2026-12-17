@@ -22,47 +22,44 @@
 <body>
     <a class="skip-link" href="#main-content">Bỏ qua điều hướng</a>
     <div class="app-shell" id="app-shell">
-        <aside class="sidebar" id="sidebar" aria-label="Điều hướng chính">
+        <header class="topbar" id="topbar">
             <div class="brand">
                 <span class="brand-mark" aria-hidden="true">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M3 12h2l2-7 4 14 3-9 2 2h5"></path>
                     </svg>
                 </span>
-                <span class="brand-copy">
-                    <strong>Audio Tools</strong>
-                    <span class="wt-meta">Kiểm tra &amp; sắp xếp nhạc</span>
-                </span>
+                <span class="brand-name">Audio Tools</span>
             </div>
 
-            <nav class="nav-list" aria-label="Điều hướng chính">
+            <nav class="primary-nav" aria-label="Điều hướng chính">
                 <button class="nav-item" data-view="quality" type="button">
-                    <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path><path d="M19 16l2 2 4-4" transform="translate(-4 -1)"></path></svg>
+                    <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path><path d="M17 16l2 2 4-4"></path></svg>
                     <span>Kiểm tra</span>
-                </button>
-                <button class="nav-item" data-view="library" type="button">
-                    <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="17" cy="16" r="3"></circle></svg>
-                    <span>Thư viện</span>
                 </button>
                 <button class="nav-item" data-view="organize" type="button">
                     <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><path d="M8 13h8m-3-3 3 3-3 3"></path></svg>
                     <span>Sắp xếp</span>
                 </button>
-                <button class="nav-item" data-view="settings" type="button">
-                    <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>
-                    <span>Cài đặt</span>
-                </button>
             </nav>
 
-            <div class="sidebar-footer">
-                <button id="theme-toggle" class="wt-button wt-small wt-quiet theme-toggle" type="button" aria-label="Chuyển giao diện sáng/tối">Giao diện tối</button>
-                <button id="navidrome-pill" class="navidrome-pill" type="button" title="Mở cài đặt kết nối Navidrome">
-                    <span class="status-dot" id="navidrome-dot" aria-hidden="true"></span>
-                    <span id="navidrome-pill-text">Navidrome · Chưa kết nối</span>
+            <div class="topbar-actions">
+                <button class="topbar-link" id="nav-library" data-view="library" type="button" aria-label="Thư viện" title="Thư viện">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="17" cy="16" r="3"></circle></svg>
+                    <span>Thư viện</span>
                 </button>
-                <div class="vault-path" id="vault-path">Đang đọc kho nhạc…</div>
+                <button class="icon-button" id="nav-settings" data-view="settings" type="button" aria-label="Cài đặt" title="Cài đặt">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>
+                </button>
+                <button class="icon-button" id="theme-toggle" type="button" aria-label="Chuyển giao diện sáng/tối" title="Chuyển giao diện sáng/tối">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>
+                </button>
+                <button id="navidrome-pill" class="navidrome-pill" type="button" title="Mở cài đặt kết nối Navidrome" aria-label="Navidrome chưa kết nối">
+                    <span class="status-dot" id="navidrome-dot" aria-hidden="true"></span>
+                    <span id="navidrome-pill-text" class="navidrome-pill-text">Navidrome · Chưa kết nối</span>
+                </button>
             </div>
-        </aside>
+        </header>
 
         <main class="main" id="main-content" tabindex="-1">
             <div id="view" class="view">

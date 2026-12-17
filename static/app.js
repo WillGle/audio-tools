@@ -273,7 +273,11 @@ function toast(message, tone = 'info', timeout = 6000) {
 function updateThemeLabel() {
   const dark = document.documentElement.getAttribute('data-theme') === 'dark';
   const btn = $('#theme-toggle');
-  if (btn) btn.textContent = dark ? 'Giao diện sáng' : 'Giao diện tối';
+  if (btn) {
+    const label = dark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối';
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+  }
 }
 
 function toggleTheme() {
@@ -445,28 +449,37 @@ async function startAlbumScan(album) {
  * Sidebar & view shell
  * ------------------------------------------------------------------------ */
 function updateSidebar() {
-  $$('.nav-item').forEach((btn) => {
+  $$('[data-view]').forEach((btn) => {
     const active = btn.dataset.view === state.view;
     if (active) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
   });
   const pillText = $('#navidrome-pill-text');
   const dot = $('#navidrome-dot');
+  const pill = $('#navidrome-pill');
   if (pillText && dot) {
     let label = 'Navidrome · Chưa kết nối';
+    let shortLabel = 'Navidrome chưa kết nối';
     let cls = 'status-dot';
     if (state.navidromeTest && state.navidromeTest.success) {
       label = 'Navidrome · Đã kết nối';
+      shortLabel = 'Navidrome đã kết nối';
       cls = 'status-dot ok';
     } else if (state.navidromeTest && state.navidromeTest.success === false) {
       label = 'Navidrome · Lỗi kết nối';
+      shortLabel = 'Navidrome lỗi kết nối';
       cls = 'status-dot warn';
     } else if (state.navidrome && state.navidrome.configured) {
       label = 'Navidrome · Đã cấu hình';
+      shortLabel = 'Navidrome đã cấu hình';
       cls = 'status-dot ok';
     }
     pillText.textContent = label;
     dot.className = cls;
+    if (pill) {
+      pill.setAttribute('aria-label', shortLabel);
+      pill.title = shortLabel;
+    }
   }
   const vault = $('#vault-path');
   if (vault && state.status) {
@@ -523,73 +536,74 @@ function setView(view) {
 /* --------------------------------------------------------------------------
  * Quality view
  * ------------------------------------------------------------------------ */
+function qualityFilterChipsHtml(counts) {
+  return QUALITY_CARDS.map((card) => `
+    <button type="button" class="chip" data-action="quality-filter" data-filter="${card.key}"
+      aria-pressed="${state.qualityFilter === card.key}" title="${esc(card.sub)}">
+      ${esc(card.label)} <span class="chip-count">${counts[card.key] ?? 0}</span>
+    </button>`).join('');
+}
+
 function renderQualityView() {
   const lib = state.library;
   const stats = (lib && lib.stats) || { quality: {}, total_tracks: 0 };
   const counts = { all: stats.total_tracks || 0, ...(stats.quality || {}) };
-  const cards = QUALITY_CARDS.map((card) => `
-    <button type="button" class="stat-card" data-action="quality-filter" data-filter="${card.key}"
-      aria-pressed="${state.qualityFilter === card.key}">
-      <span>${esc(card.label)}</span>
-      <strong>${counts[card.key] ?? 0}</strong>
-      <small>${esc(card.sub)}</small>
-    </button>`).join('');
   const active = state.job && isActiveJob(state.job.status);
   $('#view').innerHTML = `
     <div class="page-head">
       <div>
         <h1>Kiểm tra chất lượng</h1>
-        <p class="page-sub">Đo phổ, phát hiện upscale/padding bit và phân loại lossless/lossy. Kết quả lưu theo tệp và làm mới khi tệp thay đổi.</p>
-      </div>
-      <div class="page-actions">
-        <button type="button" class="wt-button" data-action="refresh-library">Làm mới thư viện</button>
+        <p class="page-sub">Đo phổ, phát hiện upscale/padding bit và phân loại lossless/lossy. Kết quả lưu theo tệp; tệp đã sắp xếp vẫn giữ kết quả.</p>
       </div>
     </div>
 
-    <section class="card" aria-labelledby="scan-title">
-      <div class="section-head">
+    <section class="wt-surface scan-panel" aria-labelledby="scan-title">
+      <div class="scan-head">
         <h2 id="scan-title">Quét chất lượng</h2>
         <span id="scan-status-badge">${state.job ? jobStatusBadge(state.job.status) : '<span class="wt-meta">Chưa có lượt quét</span>'}</span>
       </div>
-      <div class="field-row">
-        <label class="field"><span>Chế độ</span>
+      <div class="scan-bar">
+        <label class="field field-compact">
+          <span>Chế độ</span>
           <select id="quality-mode">
             <option value="FAST" ${state.qualityMode === 'FAST' ? 'selected' : ''}>FAST — sàng lọc nhanh</option>
             <option value="BALANCED" ${state.qualityMode === 'BALANCED' ? 'selected' : ''}>BALANCED — khuyến nghị</option>
             <option value="DEEP" ${state.qualityMode === 'DEEP' ? 'selected' : ''}>DEEP — nhiều cửa sổ phổ hơn</option>
           </select>
         </label>
-        <label class="field"><span>Thư mục (tuỳ chọn)</span>
+        <label class="field field-compact scan-folder-field">
+          <span>Thư mục (tuỳ chọn)</span>
           <input id="quality-folder" type="text" value="${esc(state.qualityFolder)}" placeholder="Để trống để quét toàn bộ kho">
         </label>
-        <label class="field"><span>Chạy song song</span>
+        <label class="field field-compact field-narrow">
+          <span>Song song</span>
           <select id="quality-concurrency">
             ${[1, 2, 3, 4].map((n) => `<option value="${n}" ${state.qualityConcurrency === String(n) ? 'selected' : ''}>${n}</option>`).join('')}
           </select>
         </label>
+        <div class="scan-actions">
+          <button class="wt-button wt-primary" type="button" id="quality-start" data-action="start-quality-scan" ${active ? 'disabled' : ''}>
+            ${active ? '<span class="wt-spinner" aria-hidden="true"></span>Đang quét…' : 'Bắt đầu quét'}
+          </button>
+        </div>
       </div>
-      <div class="row">
-        <button class="wt-button wt-primary" type="button" id="quality-start" data-action="start-quality-scan" ${active ? 'disabled' : ''}>
-          ${active ? '<span class="wt-spinner" aria-hidden="true"></span>Đang quét…' : 'Bắt đầu quét'}
-        </button>
-        ${active ? `<button class="wt-button" type="button" data-action="cancel-job" data-job-id="${esc(state.job.id)}">Huỷ lượt quét</button>` : ''}
-      </div>
-      <p class="field-help">BALANCED giải mã toàn bộ tệp và kiểm tra FLAC; DEEP lấy thêm mẫu phổ. Kết quả hiển thị bên dưới và trong chi tiết từng bài.</p>
       <div id="job-slot"></div>
     </section>
 
-    <section class="stats-grid" aria-label="Phân loại chất lượng">${cards}</section>
-
-    <section class="stack" aria-labelledby="quality-files-title">
-      <div class="section-head">
+    <section class="quality-results" aria-labelledby="quality-files-title">
+      <div class="result-bar">
+        <div class="chip-row" role="group" aria-label="Lọc chất lượng">${qualityFilterChipsHtml(counts)}</div>
+        <div class="toolbar-group result-tools">
+          <label class="search-box">
+            <span class="sr-only">Tìm bài, nghệ sĩ, album, tệp</span>
+            <input id="quality-search" type="search" value="${esc(state.qualitySearch)}" placeholder="Tìm bài, album, nghệ sĩ…">
+          </label>
+          <button type="button" class="wt-button wt-small" data-action="refresh-library" title="Làm mới thư viện">Làm mới</button>
+        </div>
+      </div>
+      <div class="row-between result-meta">
         <h2 id="quality-files-title">Danh sách tệp</h2>
         <span class="wt-meta" id="quality-table-count"></span>
-      </div>
-      <div class="toolbar">
-        <label class="field search-input">
-          <span class="wt-meta">Tìm bài, nghệ sĩ, album, tệp</span>
-          <input id="quality-search" type="search" value="${esc(state.qualitySearch)}" placeholder="Lọc theo tên bài, album, nghệ sĩ, đường dẫn…">
-        </label>
       </div>
       <div id="quality-table-container"></div>
     </section>`;
@@ -602,35 +616,26 @@ function qualityJobCardHtml(job) {
   const total = job.total || 0;
   const done = job.completed || 0;
   const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
-  const message = job.message ? `<span class="wt-meta">${esc(job.message)}</span>` : '';
+  const active = isActiveJob(job.status);
   const exports = job.status === 'COMPLETED' ? `
-    <div class="row">
-      <a class="wt-button wt-small" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=json">Xuất JSON</a>
-      <a class="wt-button wt-small" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=jsonl">Xuất JSONL</a>
-      <a class="wt-button wt-small" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=csv">Xuất CSV</a>
-    </div>` : '';
+      <a class="wt-button wt-small" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=json">JSON</a>
+      <a class="wt-button wt-small" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=jsonl">JSONL</a>
+      <a class="wt-button wt-small" href="/api/scoring/jobs/${encodeURIComponent(job.id)}/export?format=csv">CSV</a>` : '';
   return `
-    <div class="job-card">
+    <div class="job-strip">
       <div class="row-between">
         <div class="row">
           ${jobStatusBadge(job.status)}
-          <span class="wt-meta">Mã lượt: <span class="mono">${esc((job.id || '').slice(0, 8))}</span></span>
+          <span class="wt-meta">${done}/${total || '?'} tệp · ${job.errors || 0} lỗi${job.message ? ` · ${esc(job.message)}` : ''}</span>
         </div>
-        <div class="job-stats">
-          <span>${done}/${total || '?'} tệp</span>
-          <span>${job.errors || 0} lỗi</span>
-        </div>
-      </div>
-      <div class="progress" role="progressbar" aria-label="Tiến độ quét" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
-        <span style="width:${pct}%"></span>
-      </div>
-      <div class="row-between">
-        ${message}
         <div class="row">
-          ${isActiveJob(job.status) ? `<button class="wt-button wt-small" type="button" data-action="cancel-job" data-job-id="${esc(job.id)}">Huỷ lượt quét</button>` : ''}
+          ${active ? `<button class="wt-button wt-small" type="button" data-action="cancel-job" data-job-id="${esc(job.id)}">Huỷ lượt quét</button>` : ''}
           ${exports}
         </div>
       </div>
+      ${total ? `<div class="progress" role="progressbar" aria-label="Tiến độ quét" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+        <span style="width:${pct}%"></span>
+      </div>` : ''}
     </div>`;
 }
 
@@ -982,69 +987,81 @@ function renderOrganizeView() {
     <div class="page-head">
       <div>
         <h1>Sắp xếp theo album</h1>
-        <p class="page-sub">Cấu trúc đích <code>AlbumArtist/Album/Track - Title</code>. Album nhiều ca sĩ được gom theo ALBUMARTIST hoặc Various Artists; không ghi đè tệp và có thể hoàn tác.</p>
+        <p class="page-sub">Bố cục đích <code>AlbumArtist/Album/Track - Title</code>. Album nhiều ca sĩ gom theo ALBUMARTIST hoặc Various Artists; không ghi đè và có thể hoàn tác.</p>
       </div>
     </div>
-    <section class="card">
-      <form id="organize-form" class="stack">
-        <div class="field-row">
-          <label class="field"><span>Thư mục tải mới (tuỳ chọn)</span>
-            <input id="organize-folder" type="text" value="${esc(state.organizeFolder)}" placeholder="Ví dụ Downloads; để trống = toàn bộ kho">
-          </label>
-          <label class="field"><span>Mẫu tên file</span>
-            <input id="organize-format" type="text" value="${esc(state.organizeFormat)}" list="organize-formats" maxlength="240" required>
-            <datalist id="organize-formats">
-              <option value="{track} - {title}">
-              <option value="{artist} - {title}">
-              <option value="{title}">
-              <option value="{disc}-{track} - {title}">
-            </datalist>
-            <span class="field-help">Biến: {track}, {title}, {artist}, {album}, {disc}. {title} là bắt buộc; đuôi file giữ tự động.</span>
-          </label>
-        </div>
-        <div class="row">
-          <button class="wt-button wt-primary" type="submit" id="organize-preview" ${state.organizeBusy ? 'disabled' : ''}>
-            ${state.organizeBusy ? '<span class="wt-spinner" aria-hidden="true"></span>Đang đọc metadata…' : 'Đọc metadata &amp; xem trước'}
-          </button>
-          <button class="wt-button" type="button" data-action="organize-rollback">Khôi phục vị trí cũ</button>
-        </div>
-      </form>
-      ${state.organizeMessage ? `<div class="notice ${state.organizeMessage.tone || 'info'}">
-        <div class="stack-sm"><strong>${esc(state.organizeMessage.title || '')}</strong>${state.organizeMessage.text ? `<span>${esc(state.organizeMessage.text)}</span>` : ''}
-        ${state.organizeMessage.errors && state.organizeMessage.errors.length ? `<ul class="evidence-list">${state.organizeMessage.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}</div>
-      </div>` : ''}
-    </section>
-    ${plan ? `
-      <section class="wt-surface">
-        <div class="section-head padded bordered-bottom">
-          <div>
-            <h2>Kế hoạch sắp xếp · ${plan.total} tệp</h2>
-            <p class="wt-meta">Bố cục: ${esc(plan.layout || 'AlbumArtist/Album/Track - Title')}${plan.folder ? ` · Thư mục: ${esc(plan.folder)}` : ' · Toàn bộ kho'}</p>
+    <div class="organize-layout">
+      <aside class="organize-side stack">
+        <section class="wt-surface card-pad">
+          <form id="organize-form" class="stack">
+            <label class="field"><span>Thư mục tải mới (tuỳ chọn)</span>
+              <input id="organize-folder" type="text" value="${esc(state.organizeFolder)}" placeholder="Ví dụ Downloads; trống = toàn bộ kho">
+            </label>
+            <label class="field"><span>Mẫu tên file</span>
+              <input id="organize-format" type="text" value="${esc(state.organizeFormat)}" list="organize-formats" maxlength="240" required>
+              <datalist id="organize-formats">
+                <option value="{track} - {title}">
+                <option value="{artist} - {title}">
+                <option value="{title}">
+                <option value="{disc}-{track} - {title}">
+              </datalist>
+              <span class="field-help">Biến: {track}, {title}, {artist}, {album}, {disc}. Bắt buộc có {title}; đuôi file giữ tự động.</span>
+            </label>
+            <div class="stack-sm">
+              <button class="wt-button wt-primary" type="submit" id="organize-preview" ${state.organizeBusy ? 'disabled' : ''}>
+                ${state.organizeBusy ? '<span class="wt-spinner" aria-hidden="true"></span>Đang đọc metadata…' : 'Đọc metadata &amp; xem trước'}
+              </button>
+              <button class="wt-button" type="button" data-action="organize-rollback">Khôi phục vị trí cũ</button>
+            </div>
+          </form>
+        </section>
+        ${plan ? `<section class="wt-surface card-pad stack-sm" aria-label="Tóm tắt kế hoạch">
+          <h2 class="section-title">Tóm tắt kế hoạch</h2>
+          <dl class="sum-list">
+            <div><dt>Tổng tệp</dt><dd><strong>${plan.total}</strong></dd></div>
+            <div><dt>Sẵn sàng</dt><dd><span class="badge tone-info">${counts ? counts.READY : 0}</span></dd></div>
+            <div><dt>Đã đúng vị trí</dt><dd><span class="badge tone-muted">${counts ? counts.UNCHANGED : 0}</span></dd></div>
+            <div><dt>Cần xem xét</dt><dd><span class="badge tone-warn">${counts ? counts.REVIEW : 0}</span></dd></div>
+            <div><dt>Trùng đích</dt><dd><span class="badge tone-danger">${counts ? counts.CONFLICT : 0}</span></dd></div>
+          </dl>
+        </section>` : ''}
+        ${state.organizeMessage ? `<div class="notice ${state.organizeMessage.tone || 'info'}">
+          <div class="stack-sm"><strong>${esc(state.organizeMessage.title || '')}</strong>${state.organizeMessage.text ? `<span>${esc(state.organizeMessage.text)}</span>` : ''}
+          ${state.organizeMessage.errors && state.organizeMessage.errors.length ? `<ul class="evidence-list">${state.organizeMessage.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}</div>
+        </div>` : ''}
+      </aside>
+      <section class="organize-main">
+        ${plan ? `<div class="wt-surface">
+          <div class="section-head padded bordered-bottom">
+            <div>
+              <h2>Kế hoạch sắp xếp · ${plan.total} tệp</h2>
+              <p class="wt-meta">${esc(plan.layout || 'AlbumArtist/Album/Track - Title')}${plan.folder ? ` · Thư mục: ${esc(plan.folder)}` : ' · Toàn bộ kho'}</p>
+            </div>
+            <div class="row">
+              <button class="wt-button wt-primary" type="button" data-action="organize-apply" ${counts && counts.READY > 0 ? '' : 'disabled'}>
+                Áp dụng${counts ? ` (${counts.READY})` : ''}
+              </button>
+            </div>
           </div>
-          <div class="row">
-            <button class="wt-button wt-primary" type="button" data-action="organize-apply" ${counts && counts.READY > 0 ? '' : 'disabled'}>
-              Áp dụng${counts ? ` (${counts.READY})` : ''}
-            </button>
+          <div class="plan-tools">
+            <div class="chip-row" role="group" aria-label="Lọc trạng thái">
+              ${[['all', 'Tất cả'], ['READY', 'Sẵn sàng'], ['UNCHANGED', 'Đã đúng'], ['REVIEW', 'Cần xem xét'], ['CONFLICT', 'Trùng đích']].map(([key, label]) => `
+                <button type="button" class="chip" data-action="organize-filter" data-filter="${key}" aria-pressed="${state.organizeFilter === key}">
+                  ${label} <span class="chip-count">${key === 'all' ? plan.total : (counts && counts[key] || 0)}</span>
+                </button>`).join('')}
+            </div>
+            <label class="search-box">
+              <span class="sr-only">Tìm theo tên bài, album, nghệ sĩ, đường dẫn</span>
+              <input id="organize-search" type="search" value="${esc(state.organizeSearch)}" placeholder="Lọc kế hoạch…">
+            </label>
           </div>
-        </div>
-        <div class="plan-tools">
-          <div class="chip-row" role="group" aria-label="Lọc trạng thái">
-            ${[['all', 'Tất cả'], ['READY', 'Sẵn sàng'], ['UNCHANGED', 'Đã đúng'], ['REVIEW', 'Cần xem xét'], ['CONFLICT', 'Trùng đích']].map(([key, label]) => `
-              <button type="button" class="chip" data-action="organize-filter" data-filter="${key}" aria-pressed="${state.organizeFilter === key}">
-                ${label} <span class="chip-count">${key === 'all' ? plan.total : (counts && counts[key] || 0)}</span>
-              </button>`).join('')}
-          </div>
-          <label class="field">
-            <span class="wt-meta">Tìm theo tên bài, album, nghệ sĩ, đường dẫn</span>
-            <input id="organize-search" type="search" value="${esc(state.organizeSearch)}" placeholder="Lọc kế hoạch…">
-          </label>
-        </div>
-        <div id="organize-groups-container"></div>
-      </section>` : `
-      <div class="empty-state">
-        <h3>Chưa có bản xem trước</h3>
-        <p>Nhập thư mục cần sắp xếp (hoặc để trống cho toàn bộ kho) rồi bấm “Đọc metadata &amp; xem trước”. Chưa có tệp nào bị di chuyển cho đến khi bạn bấm Áp dụng.</p>
-      </div>`}`;
+          <div id="organize-groups-container"></div>
+        </div>` : `<div class="empty-state">
+          <h3>Chưa có bản xem trước</h3>
+          <p>Điền thông tin bên cạnh rồi bấm “Đọc metadata &amp; xem trước”. Chưa có tệp nào bị di chuyển cho đến khi bạn bấm Áp dụng.</p>
+        </div>`}
+      </section>
+    </div>`;
   if (plan) renderOrganizeGroups();
 }
 
@@ -1827,7 +1844,7 @@ async function runAction(action, el, event) {
  * ------------------------------------------------------------------------ */
 function bindEvents() {
   document.addEventListener('click', (event) => {
-    const nav = event.target.closest('.nav-item[data-view]');
+    const nav = event.target.closest('[data-view]');
     if (nav) {
       setView(nav.dataset.view);
       return;
