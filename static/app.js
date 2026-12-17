@@ -603,7 +603,7 @@ function renderQualityView() {
         </label>
         <label class="field field-compact scan-folder-field">
           <span>Thư mục cần quét</span>
-          <input id="quality-folder" type="text" list="vault-folder-list" value="${esc(state.qualityFolder)}" placeholder="Trống = toàn bộ kho, hoặc /duong/dan/thu-muc">
+          <input id="quality-folder" type="text" list="vault-folder-list" value="${esc(state.qualityFolder)}" placeholder="Ví dụ: Downloads hoặc /duong/dan">
           <datalist id="vault-folder-list">${libraryFolderOptions()}</datalist>
         </label>
         <label class="field field-compact field-narrow">
@@ -719,17 +719,19 @@ function renderQualityTable() {
   }
   const rows = shown.map((track) => `
     <tr class="clickable" data-track-path="${esc(track.path)}" tabindex="0" role="button" aria-label="Mở chi tiết ${esc(track.title)}">
-      <td>
-        <span class="cell-title">${esc(track.title)}</span>
-        <span class="cell-sub">${esc(track.artist)} · ${esc(track.album_artist)} — ${esc(track.album)}</span>
+      <td data-label="Bài hát">
+        <div class="cell-content">
+          <span class="cell-title">${esc(track.title)}</span>
+          <span class="cell-sub">${esc(track.artist)} · ${esc(track.album_artist)} — ${esc(track.album)}</span>
+        </div>
       </td>
-      <td><span class="nowrap">${esc(track.format_label)}</span><span class="cell-sub">${esc(track.filename)}</span></td>
-      <td class="num">${track.score == null ? 'N/A' : esc(track.score)}</td>
-      <td>${qualityBadge(track.quality)}${track.quality && track.quality.summary ? `<span class="cell-sub">${esc(track.quality.summary)}</span>` : ''}</td>
+      <td data-label="Định dạng / tệp"><div class="cell-content"><span class="nowrap">${esc(track.format_label)}</span><span class="cell-sub">${esc(track.filename)}</span></div></td>
+      <td data-label="Điểm" class="num"><div class="cell-content">${track.score == null ? 'N/A' : esc(track.score)}</div></td>
+      <td data-label="Kết quả"><div class="cell-content">${qualityBadge(track.quality)}${track.quality && track.quality.summary ? `<span class="cell-sub">${esc(track.quality.summary)}</span>` : ''}</div></td>
     </tr>`).join('');
   container.innerHTML = `
     <div class="wt-surface table-wrap">
-      <table class="data-table">
+      <table class="data-table responsive-table">
         <thead><tr><th scope="col">Bài hát</th><th scope="col">Định dạng / tệp</th><th scope="col" class="num">Điểm</th><th scope="col">Kết quả</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
@@ -956,16 +958,16 @@ function renderAlbumView() {
           <h2 id="album-tracks-title">Danh sách bài</h2>
           <span class="wt-meta">Bấm một bài để xem chi tiết, phát thử và kiểm tra chất lượng</span>
         </div>
-        <table class="data-table">
+        <table class="data-table responsive-table">
           <thead><tr><th scope="col">#</th><th scope="col">Bài hát</th><th scope="col">Định dạng</th><th scope="col" class="num">Điểm</th><th scope="col">Kết quả</th></tr></thead>
           <tbody>
             ${tracks.map((track, index) => `
               <tr class="clickable" data-track-path="${esc(track.path)}" tabindex="0" role="button" aria-label="Mở chi tiết ${esc(track.title)}">
-                <td class="num">${esc(track.track || index + 1)}</td>
-                <td><span class="cell-title">${esc(track.title)}</span><span class="cell-sub">${esc(track.artist)}${track.duration ? ` · ${fmtDuration(track.duration)}` : ''}</span></td>
-                <td class="nowrap">${esc(track.format_label)}</td>
-                <td class="num">${track.score == null ? 'N/A' : esc(track.score)}</td>
-                <td>${qualityBadge(track.quality)}</td>
+                <td data-label="#" class="num"><div class="cell-content">${esc(track.track || index + 1)}</div></td>
+                <td data-label="Bài hát"><div class="cell-content"><span class="cell-title">${esc(track.title)}</span><span class="cell-sub">${esc(track.artist)}${track.duration ? ` · ${fmtDuration(track.duration)}` : ''}</span></div></td>
+                <td data-label="Định dạng"><div class="cell-content nowrap">${esc(track.format_label)}</div></td>
+                <td data-label="Điểm" class="num"><div class="cell-content">${track.score == null ? 'N/A' : esc(track.score)}</div></td>
+                <td data-label="Kết quả"><div class="cell-content">${qualityBadge(track.quality)}</div></td>
               </tr>`).join('')}
           </tbody>
         </table>
@@ -1029,7 +1031,7 @@ function renderOrganizeView() {
           <form id="organize-form" class="stack">
             <p class="field-help">Kho nhạc: <span class="mono">${esc(rootPath() || '—')}</span></p>
             <label class="field"><span>Thư mục cần sắp xếp (tuỳ chọn)</span>
-              <input id="organize-folder" type="text" list="vault-folder-list" value="${esc(state.organizeFolder)}" placeholder="Trống = toàn bộ kho, hoặc /duong/dan/thu-muc">
+              <input id="organize-folder" type="text" list="vault-folder-list" value="${esc(state.organizeFolder)}" placeholder="Ví dụ: Downloads hoặc /duong/dan">
               <datalist id="vault-folder-list">${libraryFolderOptions()}</datalist>
               <span class="field-help">Nhập đường dẫn tuyệt đối trong kho hoặc tương đối; quét cả thư mục con.</span>
             </label>

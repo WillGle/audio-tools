@@ -101,5 +101,7 @@ Escape closes the drawer, focus returns to the opening control, Tab stays within
 
 - Desktop content max width is 1280 px with a sticky 56 px top bar.
 - At <= 900 px the top bar wraps, the organizer switches to one column, album hero and detail grids stack, and the drawer becomes full width.
-- Tables keep a minimum width and scroll inside `.table-wrap`; the page itself does not overflow horizontally.
-- Verified at 320, 390, 768, 1050, and 1440 px widths in light and dark themes.
+- Track tables switch from columns to labeled cards at <= 720 px, so verdicts and scores stay on screen without horizontal scrolling.
+- The organizer side panel is sticky on desktop with a viewport-bound max height and its own vertical scroll when content is taller than the screen.
+- The scan bar uses full-width mode and folder fields on phones; placeholders are short examples while the help text below explains path rules.
+- Verified at 280, 320, 390, 768, 1024, 1050, and 1440 px widths in light and dark themes, including short desktop viewports.
