@@ -32,7 +32,8 @@ Shared music directory (HIRES_VAULT_DIR) and cache directory (AUDIO_TOOLS_CACHE_
 | `core/organizer.py` | Reads metadata, resolves album artists, builds destination paths, validates formats, checks conflicts, supports filename edits. |
 | `core/vault_tiering.py` | Safe move/symlink helper with rollback journal used by the organizer and CLI. |
 | `core/audio_scoring/` | Read-only analysis engine, verdict classification, SQLite cache/job service, and `/api/scoring/*` router. |
-| `core/tagger.py` | MediaFile tag writing, SQLite tag backup, revert, and rollback-all. |
+| `core/tagger.py` | MediaFile quality/ReplayGain tag writing, SQLite tag backup, revert, and rollback-all. |
+| `core/metadata.py` | Reads normalized and raw metadata tags, validates and writes core metadata edits via MediaFile for FLAC/MP3/M4A/DSF/WAV and other MediaFile-supported formats. |
 | `core/dedup.py` | Byte, filename, and metadata duplicate scans with incremental cache. |
 | `core/duplicate_review.py` | Persistent keep/different-edition/ignore decisions and verified byte-duplicate archive/restore. |
 | `core/navidrome.py` | Subsonic ping, startScan, scan status, smart playlist files. |
@@ -91,13 +92,13 @@ The vault itself stores `.metadata_organize_rollback.json` for organizer undo an
 - Organizer apply validates source stamps and destination conflicts before moving; `execute_tiering` writes rollback intent before each move and refuses overwrites.
 - Moving a file remaps its saved quality result to the new path and updates file stats.
 - Duplicate archive/restore verifies SHA-256 before and after, refuses to archive the last copy, and uses hard links to avoid overwriting.
-- Tag writes back up original managed tags before writing; revert restores from the backup.
+- Tag writes back up original managed tags before writing; revert restores from the backup. Tag-only edits refresh the stored file stat so existing quality results remain attached without re-decoding audio.
 - Subprocess calls use fixed executable names and argument arrays, no shell, with timeouts and resource limits.
 - Decoder protocol and demuxer whitelists reject network/playlist inputs.
 
 ## Main API groups
 
-- Library: `GET /api/library`, `POST /api/library/refresh`, `GET /api/track?filepath=...`, `GET /api/cover?filepath=...`, `GET /api/spectrogram`, `GET /api/stream` (direct for MP3/FLAC/WAV/OGG/Opus and AAC M4A, FFmpeg-transcoded WAV for ALAC M4A, DSD, AIFF, WMA, APE, and other unsupported codecs).
+- Library: `GET /api/library`, `POST /api/library/refresh`, `GET /api/track?filepath=...`, `GET /api/metadata?filepath=...`, `POST /api/metadata` (edit title/artist/album artist/album/track/disc/year/genre/composer), `GET /api/cover?filepath=...`, `GET /api/spectrogram`, `GET /api/stream` (direct for MP3/FLAC/WAV/OGG/Opus and AAC M4A, FFmpeg-transcoded WAV for ALAC M4A, DSD, AIFF, WMA, APE, and other unsupported codecs).
 - Status: `GET /api/health`, `GET /api/status`.
 - Scoring: `/api/scoring/config`, `/api/scoring/analyze`, `/api/scoring/jobs` and job subroutes including `results`, `cancel`, `resume`, and `export`.
 - Organizer: `POST /api/organize/preview`, `/edit`, `/apply`, `/rollback`.

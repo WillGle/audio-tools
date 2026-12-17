@@ -160,6 +160,23 @@ class AnalysisService:
             return None
         return self._with_integrity_details(result)
 
+    def refresh_file_stat(self, value):
+        """Keep an existing quality result attached after a tag-only file edit."""
+        path = self.resolve(value)
+        rel = str(path.relative_to(self.root))
+        stat = path.stat()
+        with closing(self.connect()) as conn:
+            row = conn.execute('SELECT result FROM analysis_files WHERE filepath=?', (rel,)).fetchone()
+            if not row:
+                return False
+            result = json.loads(row[0])
+            result['file_stat'] = {'size_bytes': stat.st_size, 'mtime_ns': stat.st_mtime_ns,
+                                   'ctime_ns': stat.st_ctime_ns}
+            conn.execute('UPDATE analysis_files SET result=? WHERE filepath=?',
+                         (json.dumps(result, ensure_ascii=False, allow_nan=False), rel))
+            conn.commit()
+        return True
+
     @staticmethod
     def _changed(before, after):
         return (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)

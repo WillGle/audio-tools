@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 from threading import Lock
-from typing import Optional, List
+from typing import Dict, Optional, List
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -20,6 +20,7 @@ from core.analyzer import analyze_audio_file, generate_spectrogram_image
 from core.dedup import scan_duplicates
 from core.fingerprint import compare_audio_files, get_audio_fingerprint
 from core.library import scan_library
+from core.metadata import read_metadata, write_metadata
 from core.navidrome import (
     create_smart_playlists,
     get_available_smart_playlists,
@@ -535,6 +536,13 @@ def duplicate_decision(req: DuplicateDecisionRequest):
 # ---------------------------------------------------------------------------
 # Tagging & diagnostics
 # ---------------------------------------------------------------------------
+class MetadataUpdateRequest(BaseModel):
+    filepath: str
+    fields: Dict[str, str]
+    defer_scan: bool = False
+    navidrome_config: Optional[NavidromeConfig] = None
+
+
 class TagRequest(BaseModel):
     filepath: str
     mode: str = 'quality'  # quality | full
@@ -594,10 +602,35 @@ def _tag_one(filepath, mode):
     return ok, msg, result
 
 
+@app.get('/api/metadata')
+def get_metadata(filepath: str):
+    p = audio_path(filepath)
+    return read_metadata(p)
+
+
+@app.post('/api/metadata')
+def update_metadata(req: MetadataUpdateRequest):
+    p = audio_path(req.filepath)
+    try:
+        metadata = write_metadata(p, req.fields)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    try:
+        scoring_service.refresh_file_stat(str(p.relative_to(ROOT_DIR.resolve())))
+    except (ValueError, OSError):
+        pass
+    return finish_library_change({'success': True, 'message': 'Đã lưu metadata.', 'metadata': metadata},
+                                 True, req.navidrome_config, defer_scan=req.defer_scan)
+
+
 @app.post('/api/tag/apply')
 def tag_apply(req: TagRequest):
     try:
         ok, msg, data = _tag_one(req.filepath, req.mode)
+        if ok:
+            scoring_service.refresh_file_stat(req.filepath)
     except HTTPException:
         raise
     except Exception as exc:
@@ -616,6 +649,10 @@ def tag_batch(req: BatchTagRequest):
             ok, msg = False, str(exc)
         if ok:
             success_count += 1
+            try:
+                scoring_service.refresh_file_stat(fp)
+            except (ValueError, OSError):
+                pass
         results.append({'filepath': fp, 'success': ok, 'message': msg})
     return finish_library_change({'success': True, 'total': len(req.filepaths),
                                   'tagged_count': success_count, 'results': results},
@@ -626,6 +663,11 @@ def tag_batch(req: BatchTagRequest):
 def tag_revert(req: TagRevertRequest):
     p = audio_path(req.filepath)
     ok, msg = revert_audiophile_tags(str(p))
+    if ok:
+        try:
+            scoring_service.refresh_file_stat(req.filepath)
+        except (ValueError, OSError):
+            pass
     return finish_library_change({'success': ok, 'message': msg}, ok, req.navidrome_config)
 
 
