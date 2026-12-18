@@ -6,9 +6,9 @@ Audio scoring and local song identification run locally. No audio, hash, or fing
 
 | Tool | License / packaging | How Audio Tools uses it | Score penalty |
 | --- | --- | --- | --- |
-| `ffmpeg` / `ffprobe` | LGPL/GPL depending on build; invoked as separate executables, not linked | Probe stream info; decode native PCM for measurements and spectra; measure EBU R128; generate spectrogram images | Integrity decode errors and signal defects yes; loudness/DR no |
+| `ffmpeg` / `ffprobe` | LGPL/GPL depending on build; invoked as separate executables, not linked | Probe stream info; decode native PCM for measurements and spectra; detailed inspector PCM metrics (peak/RMS/DC/DR/crest/bands/clipping/silence/waveform); measure EBU R128; generate all/left/right spectrogram images; fallback album-loudness estimate | Integrity decode errors and signal defects yes; loudness/DR no |
 | `flac` | CLI GPL; separate process | `flac --test --silent` verifies FLAC frames, CRC, and STREAMINFO MD5 | Integrity failures yes; missing MD5 is unverified, not failed |
-| `rsgain` >= 3.6 | Optional external CLI | ReplayGain 2.0 measurement when writing full tags; DSD files use FFmpeg measurements | Not part of scoring |
+| `rsgain` >= 3.6 | Optional external CLI | ReplayGain 2.0 measurement when writing full tags; album-gain measurement for the inspector **Âm thanh** tab (FFmpeg energy-weighted fallback when absent); DSD files use FFmpeg measurements | Not part of scoring |
 | `fpcalc` (Chromaprint) | Optional external CLI; Debian/Ubuntu package `libchromaprint-tools`, bundled in Docker and Windows builds | Fingerprints and recording similarity comparison; local library recognition and optional AcoustID lookup | Not part of scoring |
 | `flaccheck` 0.1.2 | MIT; optional external CLI, not bundled | Extra experimental spectral/artifact evidence in DEEP mode | Never applied to score |
 

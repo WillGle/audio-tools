@@ -11,7 +11,7 @@ uv sync --extra dev
 uv run pytest -q
 ```
 
-Current result: **79 passed**.
+Current result: **83 passed**.
 
 Environment used for the latest run: Linux x86_64 (NixOS development host), Python 3.13, FFmpeg/ffprobe 8.1.3, FLAC 1.5.0. Chromaprint `fpcalc` 1.6.0 and `rsgain` were installed in the user Nix profile; pytest recognition tests mock `fpcalc` and AcoustID HTTP responses instead of depending on host tools, and tests requiring optional tools not on `PATH` gracefully skip or report missing tools. Real `fpcalc` flows were verified separately with local Playwright and in the Docker image (see below).
 
@@ -31,6 +31,11 @@ Coverage includes:
 - jobs and backup:
   - persistent job state, restart recovery, results export JSON/JSONL/CSV
   - symlink escape rejection, cancellation
+- detailed audio analysis:
+  - streaming PCM metrics: sample/true peaks with timestamps, DC offset, RMS, dynamic range, spectral-balance bands, per-channel peak/RMS/crest/DR, clipping evidence, intro/outro/internal silence regions, and 120-bucket waveform
+  - EBU R128 loudness parsing, PLR formula, suggested track gain (-18 LUFS target), post-gain true peak, headroom to -1 dBTP
+  - SQLite track cache hit/refresh, path containment rejection, spectrogram `all`/`left`/`right` PNG variants and invalid-channel HTTP 400
+  - album gain across album-grouped files with file-stamp cache, loudness-to-gain and post-album-peak formulas
 - metadata editor and recognition:
   - read existing tags when title is missing, validation, write/clear fields, keep quality results attached
   - local fingerprint index skips untagged files, matches an untagged file against a tagged library copy at 100%, updates on metadata edit and organizer move remap
@@ -109,14 +114,14 @@ Final browser verification (state-machine flow, 131 checks passed, 0 page errors
 - light/dark screenshot review covered quality-scanned, organize, duplicates, library gallery, album focus, artist focus, song list, inspector overview/quality, settings, dark library/quality; Settings switches verified visually after CSS fix
 - additional smoke harnesses exercised quality metadata/tag/revert, organizer inline recognition, conflict cleanup rollback, duplicate meta decisions, settings deep links, and lazy-more loading; zero page errors
 
-Static checks also run in CI:
+New-feature browser verification (features harness: 34 checks passed, 0 page errors; stereo-channel harness: 7 checks passed; mobile checks: 4 checks passed):
 
-```bash
-node --check static/app.js
-python scripts/check_ui.py
-```
-
-`scripts/check_ui.py` parses the HTML, checks duplicate IDs, verifies every CSS variable used in `style.css` exists in `tokens.css`, checks dark-mode tokens exist, verifies Vietnamese-friendly font stacks, and rejects hard-coded hex/rgb/hsl colors in `style.css`.
+- **Âm thanh** inspector tab: loads all requested sections/metrics from `/api/audio-analysis` (spectral balance, peaks/timestamps, DC/RMS/DR, per-channel Crest/DR, integrated loudness/LRA/PLR, momentary/short-term maxima with times, suggested and album gain, headroom, post-gain peaks, clipping, intro/outro/internal silence), shows measured album gain for an album-grouped track, replaces the waveform from analysis buckets, renders from cache without reload, and **Phân tích lại** refetches with `refresh=true`
+- **Phổ tần** stereo channel switching: stereo track shows **Tất cả / L / R**, switching updates state, labels, `channel=left|right` requests, and loaded PNGs; mono tracks show only **Tất cả**
+- multiple queues: album play creates a named queue, pause saves position, second play from another artist creates an independent queue, inline rename persists, switching back resumes saved track/position, remove-track updates the active queue, deleting the active queue stops playback and preserves the other queue, 390 px panel fits
+- queue persistence: localStorage payload contains queue names; a second fresh iframe/session restores queues paused at the same track and position with the player bar visible
+- folder browsing: folder gallery lists nested folders with hash `#library/folders`, parent focus shows child folders, back returns, search finds descendant-track folders, playing a folder creates a `folder:<path>` queue with active row indicator, `#folder/<path>` deep link restores focus
+- mobile 390 px: topbar tabs/icons all fit, folder gallery and audio inspector and queue panel have zero horizontal overflow; screenshot review covered desktop audio tab, queue panel, folder focus, stereo spectrum, and mobile folder/queue/audio states
 
 Static checks also run in CI:
 
@@ -135,7 +140,7 @@ python scripts/check_ui.py
 - PowerShell 5.1 scripts, the PyInstaller spec, and the Inno Setup script are built and smoke-tested on `windows-latest` by `.github/workflows/build.yml` (self-test, headless server health, static page, synthetic WAV analysis, silent install, in-place upgrade, silent uninstall keeping data). They are not compiled on the Linux development host.
 - Both workflow YAML files and `docker-compose.yml` parse as valid YAML.
 - Real `fpcalc` recognition test inside the Docker image: indexed a tagged FLAC and matched an untagged copy of the same audio at 100%, returning title/artist/album/year fields. The latest local Playwright smoke used the host-installed `fpcalc`; rebuild the Docker image to pick up the latest default-on toggles and organize-view recognition UI.
-- Python test suite: 79 passed, including desktop launcher tests, metadata editor tests, collaboration album grouping tests, album-only organizer tests, same-folder file rename/journal/remap tests, duplicate keeper tests, organizer conflict quality-cleanup tests, recognition config/default tests, and recognition tests.
+- Python test suite: 83 passed, including detailed inspector audio-analysis/album-gain/spectrogram-channel tests, desktop launcher tests, metadata editor tests, collaboration album grouping tests, album-only organizer tests, same-folder file rename/journal/remap tests, duplicate keeper tests, organizer conflict quality-cleanup tests, recognition config/default tests, and recognition tests.
 - The GitHub workflows run Python tests for 3.11 and 3.13, frontend checks, Docker build with health smoke check, multi-arch image publish to GHCR on main/tags, and Windows installer build/release attachment.
 
 ## Known limits

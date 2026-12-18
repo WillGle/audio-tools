@@ -29,7 +29,28 @@ Albums receive a stable short ID from album artist and album title. Each album a
 
 ### Song list view
 
-The Library **Bài hát** view lists every track returned by `GET /api/library`, including tracks with `album_id = null`. Rows are compact music-gallery entries with cover, play/pause button, title, artist · album · format, quality flag, duration, and a **⋯** button that opens the track inspector; missing-album files show `Chưa gắn album`, and untagged files include `Thiếu tên bài` / `Thiếu nghệ sĩ`. Clicking the row or play button starts playback in the persistent bottom player. Sort options are A → Z, Z → A (Vietnamese collation over artist, album, title, filename, path), and **Mới thêm** (descending `mtime_ns`, then A → Z). The list renders the first 200 matching tracks with **Hiển thị thêm** and auto-load, and library search/quality select apply to it. The separate **Album** and **Nghệ sĩ** modes show cover-card galleries with play buttons and album/artist focus views.
+The Library **Bài hát** view lists every track returned by `GET /api/library`, including tracks with `album_id = null`. Rows are compact music-gallery entries with cover, play/pause button, title, artist · album · format, quality flag, duration, and a **⋯** button that opens the track inspector; missing-album files show `Chưa gắn album`, and untagged files include `Thiếu tên bài` / `Thiếu nghệ sĩ`. Clicking the row or play button starts playback in the persistent bottom player. Sort options are A → Z, Z → A (Vietnamese collation over artist, album, title, filename, path), and **Mới thêm** (descending `mtime_ns`, then A → Z). The list renders the first 200 matching tracks with **Hiển thị thêm** and auto-load, and library search/quality select apply to it. The separate **Album**, **Nghệ sĩ**, and **Thư mục** modes show cover-card galleries with play buttons and focus views.
+
+### Folder view
+
+The Library **Thư mục** mode browses the vault's directory structure without requiring album tags. Folders are derived client-side from each track's vault-relative path (the path before the final `/`, with the vault root represented as an empty path) and assembled into a parent/child tree.
+
+- **Flat gallery**: lists real folders as cards with folder icon, name, full relative path, direct/descendant track counts, child-folder count, quality summary, a play button for direct tracks, and a quality filter/search that include tracks in descendants. The synthetic empty root is omitted unless tracks live directly at the vault root. Folders render 60 at a time with lazy-more.
+- **Hierarchical focus**: opening a folder shows its hero (path, direct-track count/duration/size, aggregate quality line, primary **Phát thư mục** enabled only when the folder has direct tracks), a **Thư mục con** list to descend into children, and **Bài hát trong thư mục** rows for direct tracks with play and **⋯** inspector actions. Parent folders without direct tracks skip the empty track panel.
+- **Search**: folder mode search matches folder name/path and descendant track metadata (`title`, artist, album, filename, path); the quality filter applies to descendant tracks and folder cards show matching/total counts.
+- **Routing**: `#library/folders` is the gallery; `#folder/<encodedPath>` opens a focus view (for example `#folder/Downloads%2FInbox`). **Thư mục** back returns to the folder gallery, while browser Back/Forward follows the same focus routes.
+- **Playback**: **Phát thư mục** or a folder track row starts playback from the folder's direct tracks (Vietnamese-aware filename sort) as a queue keyed `folder:<path>`. Existing queues are reused by key and preserve their own positions; see **Playback queues** below.
+
+## Playback queues
+
+The persistent player keeps independent named queues (up to 20) so listeners can switch contexts without losing their place, inspired by the multiple-queues pattern praised in Musicolet:
+
+- Playing an album, artist, folder, or filtered song list creates or updates a queue keyed by context (`album:<id>`, `artist:<id>`, `folder:<path>`, `songs:library`, `library:all`). Each queue stores its display name, paths, current index, current time, and update timestamp.
+- Opening **Hàng đợi** (top bar or player icon) lists queues with track count/current track, active highlight, **Phát / Tạm dừng**, inline **Đổi tên**, and confirmed **Xóa**. The active queue lists its tracks for one-tap jumps and per-track removal; removing the current track advances to the next one.
+- Switching queues moves the selected queue to the front and resumes its saved track and position. Pausing updates that queue's position. Deleting the active queue stops playback after confirmation but keeps other queues; deleting an inactive queue removes only that queue. Adding a 21st queue drops the oldest non-active record.
+- State persists in `localStorage` under `audio-tools-queues` (queues, activeQueueId, volume, shuffle, repeat). Reloading restores the active queue paused at its saved track time and filters out paths no longer present in the library.
+- Renaming, applying the organizer, or rolling back moves remaps paths in every stored queue as well as the active playback queue.
+
 
 Quality results from `audio_scoring.sqlite` are attached only when engine signature, rule version, and file stats still match. Tracks without a current result are shown as `Chưa kiểm tra`.
 
