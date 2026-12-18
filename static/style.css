@@ -129,7 +129,7 @@ code {
   font-size: 12px;
   font-weight: 500;
 }
-.topbar-link { padding: 0 8px; }
+.topbar-link { padding: 0 8px; white-space: nowrap; }
 .icon-btn { width: 30px; padding: 0; }
 .topbar-link:hover,
 .icon-btn:hover { background: var(--surface-muted); color: var(--text); }
@@ -1177,7 +1177,8 @@ body.inspector-open .inspector { box-shadow: var(--shadow-drawer); }
 }
 .album-title-btn strong { font-size: 12.5px; font-weight: 600; }
 .album-title-btn:hover strong { color: var(--accent); }
-.album-status-line { display: inline-flex; align-items: center; gap: 5px; }
+.album-status-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.album-status-text { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-dot {
   display: inline-block;
   width: 6px;
@@ -1345,6 +1346,12 @@ body.player-open .toast-stack { bottom: 78px; }
 
 @media (min-width: 1181px) {
   body.inspector-open .main { margin-right: 400px; }
+  body.inspector-open .topbar { padding-right: 400px; }
+}
+
+@media (min-width: 1181px) and (max-width: 1380px) {
+  body.inspector-open .navidrome-label { display: none; }
+  body.inspector-open .navidrome-pill { padding: 0 7px; margin-right: 0; }
 }
 
 @media (max-width: 1240px) {
@@ -1407,14 +1414,24 @@ body.player-open .toast-stack { bottom: 78px; }
 }
 
 @media (max-width: 560px) {
-  .topbar-inner { gap: 4px; padding: 0 8px; }
+  .topbar-inner { gap: 4px; padding: 0 12px; }
   .brand { display: none; }
   .topbar-actions { gap: 2px; }
   .album-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .track-duration { display: none; }
   .gallery-track { gap: 8px; padding: 8px 10px; }
   .field-grid { grid-template-columns: 1fr; }
+  .album-hero { gap: 12px; padding: 12px; }
   .apply-bar { bottom: 6px; }
+}
+
+@media (max-width: 480px) {
+  .side-panel { width: 100vw; }
+}
+
+@media (max-width: 380px) {
+  .navidrome-pill { display: none; }
+  .tab { padding: 0 7px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1772,9 +1789,14 @@ body.modal-open { overflow: hidden; }
   .settings-grid { grid-template-columns: minmax(0, 1fr); }
   .organize-search { width: 100%; }
   .plan-head { align-items: flex-start; }
+  .album-hero .cover.hero, .album-hero .album-cover.hero { width: 84px; height: 84px; }
+  .album-hero-info { min-width: 180px; }
 }
 @media (max-width: 560px) {
-  .field-row { flex-direction: column; }
+  .field-row { flex-direction: column; align-items: stretch; }
+  .field-row > .field { flex: 0 0 auto; width: 100%; }
+  .kv-grid { grid-template-columns: 1fr; }
+  .form-actions { justify-content: flex-start; }
   .unassigned-row { align-items: flex-start; flex-direction: column; }
   .unassigned-side { flex-wrap: wrap; }
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
@@ -1824,11 +1846,11 @@ input[type="checkbox"].toggle-switch:disabled { opacity: 0.5; cursor: not-allowe
 .icon-btn[aria-current="page"] { background: var(--surface-muted); color: var(--text); }
 
 /* Detailed audio analysis tab and channel-aware spectrogram controls */
-.audio-analysis { gap: 12px; }
+.audio-analysis { gap: 14px; }
 .audio-analysis-head { align-items: flex-start; }
-.audio-section { display: flex; flex-direction: column; gap: 7px; }
+.audio-section { display: flex; flex-direction: column; gap: 8px; }
 .audio-section h4 {
-  margin: 0;
+  margin: 0 0 1px;
   color: var(--muted);
   font-size: 11px;
   font-weight: 620;
@@ -1937,6 +1959,7 @@ input[type="checkbox"].toggle-switch:disabled { opacity: 0.5; cursor: not-allowe
 }
 
 .queue-panel .side-body { gap: 0; }
+.queue-panel .field-help { margin-top: 12px; }
 .queue-section-title {
   display: flex;
   align-items: center;

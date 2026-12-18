@@ -1616,6 +1616,12 @@ function folderDisplayName(path) {
   return value.split('/').pop() || value;
 }
 
+function folderLocationLabel(path) {
+  const value = String(path || '');
+  if (!value) return 'Gốc thư viện';
+  return value.includes('/') ? value : 'Thư mục gốc';
+}
+
 function getFolders() {
   const tracks = (state.library && state.library.tracks) || [];
   const map = new Map();
@@ -1840,7 +1846,7 @@ function renderAlbumGrid() {
         <div class="album-info">
           <button class="album-title-btn" type="button" data-action="open-album" data-album="${esc(album.id)}" data-album-card="${esc(album.id)}"><strong>${esc(album.album)}</strong></button>
           <span class="album-meta">${esc(album.album_artist)}${album.year ? ` · ${esc(album.year)}` : ''}</span>
-          <span class="album-meta album-status-line"><span class="q-dot" style="--tone:var(--${summary.tone})" aria-hidden="true"></span>${album.track_count} bài · ${esc(summary.label)}</span>
+          <span class="album-meta album-status-line"><span class="q-dot" style="--tone:var(--${summary.tone})" aria-hidden="true"></span><span class="album-status-text">${album.track_count} bài · ${esc(summary.label)}</span></span>
         </div>
       </article>`;
     }).join('');
@@ -1930,8 +1936,8 @@ function renderFoldersGrid() {
         </div>
         <div class="album-info">
           <button class="album-title-btn" type="button" data-action="open-folder" data-folder="${esc(folder.path)}" data-folder-card="${esc(folder.path)}"><strong>${esc(folder.name)}</strong></button>
-          <span class="album-meta">${esc(folder.path || 'Gốc thư viện')}</span>
-          <span class="album-meta album-status-line"><span class="q-dot" style="--tone:var(--${summary.tone})" aria-hidden="true"></span>${esc(countLabel)} · ${esc(summary.label)}</span>
+          <span class="album-meta">${esc(folderLocationLabel(folder.path))}</span>
+          <span class="album-meta album-status-line"><span class="q-dot" style="--tone:var(--${summary.tone})" aria-hidden="true"></span><span class="album-status-text">${esc(countLabel)} · ${esc(summary.label)}</span></span>
         </div>
       </article>`;
     }).join('');
@@ -1955,7 +1961,9 @@ function renderFolderFocusView() {
   const summary = folderSummary(folder);
   const totalDuration = tracks.reduce((sum, track) => sum + trackDurationSeconds(track), 0);
   const totalSize = tracks.reduce((sum, track) => sum + (Number(track.size_bytes) || 0), 0);
-  const windowPath = path || 'Gốc thư viện';
+  const locationLabel = folderLocationLabel(path);
+  const focusStats = [`${tracks.length} bài`, ...(children.length ? [`${children.length} thư mục con`] : []),
+    ...(tracks.length ? [fmtDuration(totalDuration), fmtBytes(totalSize)] : [])].join(' · ');
   $('#view').innerHTML = `
     <div class="album-focus">
       <div class="detail-back-row">
@@ -1967,7 +1975,7 @@ function renderFolderFocusView() {
         <div class="album-hero-info">
           <span class="track-eyebrow">Thư mục</span>
           <h2>${esc(folderDisplayName(path))}</h2>
-          <p class="album-artist">${esc(windowPath)}${tracks.length ? ` · ${tracks.length} bài · ${fmtDuration(totalDuration)} · ${fmtBytes(totalSize)}` : ''}</p>
+          <p class="album-artist">${esc(locationLabel)} · ${esc(focusStats)}</p>
           <p class="album-quality-line"><span class="q-dot" style="--tone:var(--${summary.tone})" aria-hidden="true"></span>${esc(summary.label)} · ${esc(summary.note)}</p>
           <div class="album-actions">
             <button class="btn primary" type="button" data-play-folder="${esc(path)}" ${tracks.length ? '' : 'disabled'}>${ICONS.play}<span>${tracks.length ? 'Phát thư mục' : 'Không có bài trực tiếp'}</span></button>
