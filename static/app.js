@@ -22,10 +22,12 @@ const state = {
   librarySearch: '',
   libraryUnassignedLimit: 12,
   libraryAlbumLimit: 60,
+  libraryFolderLimit: 60,
   libraryListLimit: 200,
   libraryScroll: 0,
   albumId: null,
   artistId: null,
+  folderPath: null,
 
   duplicates: null,
   duplicatesLoading: false,
@@ -75,6 +77,13 @@ const state = {
   drawerLoading: false,
   drawerError: null,
   drawerTab: 'overview',
+  trackAnalysis: null,
+  trackAnalysisPath: null,
+  trackAnalysisLoading: false,
+  trackAnalysisError: null,
+  spectrogramChannel: 'all',
+  queueRenamingId: null,
+  queueRenameDraft: '',
   drawerPickerSearch: '',
   renameEditing: false,
   renameDraft: '',
@@ -117,8 +126,14 @@ const state = {
     audio: null,
     loadToken: null,
     pendingSeek: null,
+    queues: [],
+    activeQueueId: null,
   },
 };
+
+const MAX_QUEUES = 20;
+const PLAYER_STORAGE_KEY = 'audio-tools-queues';
+let playerPersistTimer = null;
 
 const ICONS = {
   back: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"></path></svg>',
@@ -192,7 +207,7 @@ const JOB_STATUS = {
 };
 
 const ACTIVE_JOB_STATUS = new Set(['QUEUED', 'SCANNING', 'RUNNING', 'CANCELLING']);
-const LAZY_PAGE_SIZE = { albums: 60, songs: 200, organize: 80, unassigned: 12 };
+const LAZY_PAGE_SIZE = { albums: 60, folders: 60, songs: 200, organize: 80, unassigned: 12 };
 
 let lazyMoreObserver = null;
 let lastRoutedHash = '';
@@ -924,8 +939,10 @@ function currentHash() {
   if (state.view === 'library') {
     if (state.artistId) return `#artist/${encodeURIComponent(state.artistId)}`;
     if (state.albumId) return `#album/${encodeURIComponent(state.albumId)}`;
+    if (state.folderPath !== null) return `#folder/${encodeURIComponent(state.folderPath)}`;
     if (state.libraryMode === 'artists') return '#library/artists';
     if (state.libraryMode === 'songs') return '#library/songs';
+    if (state.libraryMode === 'folders') return '#library/folders';
     return '#library';
   }
   return '#settings';
@@ -947,7 +964,7 @@ function render() {
   updateSidebar();
   const viewRoot = $('#view');
   if (!viewRoot) return;
-  const albumFocus = state.view === 'library' && Boolean(state.albumId || state.artistId);
+  const albumFocus = state.view === 'library' && Boolean(state.albumId || state.artistId || state.folderPath !== null);
   viewRoot.classList.add('view', 'active');
   viewRoot.classList.toggle('album-focus-mode', albumFocus);
   viewRoot.dataset.view = state.view;
@@ -962,6 +979,7 @@ function render() {
   else if (state.view === 'library') {
     if (state.albumId) renderAlbumView();
     else if (state.artistId) renderArtistFocusView();
+    else if (state.folderPath !== null) renderFolderFocusView();
     else renderLibraryView();
   } else if (state.view === 'organize') renderOrganizeView();
   else renderSettingsView();
@@ -993,12 +1011,14 @@ function navigate(route, options = {}) {
   if (state.view === 'library' && options.fromNav) {
     state.albumId = null;
     state.artistId = null;
+    state.folderPath = null;
     state.libraryMode = 'albums';
   }
   if (state.view === 'organize' && options.fromNav) state.organizeMode = 'plan';
   if (state.view !== 'library') {
     state.albumId = null;
     state.artistId = null;
+    state.folderPath = null;
   }
   document.title = titleForView(state.view);
   if (!options.fromHash) syncHash(Boolean(options.replaceHash));
@@ -1044,8 +1064,10 @@ function applyLocationHash(options = {}) {
     state.view = 'library';
     state.albumId = null;
     state.artistId = null;
+    state.folderPath = null;
     if (arg === 'artists') state.libraryMode = 'artists';
     else if (arg === 'songs') state.libraryMode = 'songs';
+    else if (arg === 'folders') state.libraryMode = 'folders';
     else if (arg === 'duplicates') {
       state.view = 'organize';
       state.organizeMode = 'duplicates';
@@ -1054,17 +1076,26 @@ function applyLocationHash(options = {}) {
     state.view = 'library';
     state.albumId = arg || null;
     state.artistId = null;
+    state.folderPath = null;
     if (state.albumId && !state.albumMap.has(state.albumId)) state.albumId = null;
   } else if (route === 'artist') {
     state.view = 'library';
     state.libraryMode = 'artists';
     state.albumId = null;
     state.artistId = arg || null;
+    state.folderPath = null;
     if (state.artistId && !artistById(state.artistId)) state.artistId = null;
+  } else if (route === 'folder') {
+    state.view = 'library';
+    state.libraryMode = 'folders';
+    state.albumId = null;
+    state.artistId = null;
+    state.folderPath = arg || '';
   } else if (route === 'organize') {
     state.view = 'organize';
     state.albumId = null;
     state.artistId = null;
+    state.folderPath = null;
     if (arg === 'duplicates') state.organizeMode = 'duplicates';
     else {
       state.organizeMode = 'plan';
@@ -1150,6 +1181,93 @@ function renderHistoryPanel() {
     </div>`;
 }
 
+function renderQueuePanel() {
+  const body = $('#queue-body');
+  if (!body) return;
+  const p = state.player;
+  const queues = p.queues || [];
+  if (!queues.length) {
+    body.innerHTML = `<div class="empty-state">
+      <h3>Chưa có hàng đợi</h3>
+      <p>Phát một album, nghệ sĩ, thư mục hoặc danh sách bài hát để tạo hàng đợi đầu tiên. Mỗi hàng đợi giữ riêng bài và vị trí đang nghe.</p>
+    </div>`;
+    return;
+  }
+  const active = currentQueueRecord();
+  const cards = queues.map((queue) => {
+    const isActive = Boolean(active && queue.id === active.id);
+    const currentIndex = Math.max(0, Math.min(queue.paths.length - 1, Number(queue.index) || 0));
+    const currentTrack = state.trackMap.get(queue.paths[currentIndex]);
+    const renaming = state.queueRenamingId === queue.id;
+    const head = renaming
+      ? `<form id="queue-rename-form" class="inline-edit queue-rename-form" data-queue-id="${esc(queue.id)}">
+          <input id="queue-rename-input" class="input" type="text" maxlength="80" value="${esc(state.queueRenameDraft)}" aria-label="Tên hàng đợi mới">
+          <button type="submit" class="btn small primary">Lưu</button>
+          <button type="button" class="btn small" data-action="queue-rename-cancel">Hủy</button>
+        </form>`
+      : `<div class="queue-card-head">
+          <button type="button" class="queue-card-main" data-action="queue-activate" data-queue-id="${esc(queue.id)}">
+            <strong>${esc(queue.name)}</strong>
+            <span class="wt-meta">${queue.paths.length} bài${currentTrack ? ` · ${esc(currentTrack.title || currentTrack.filename)}` : ''}</span>
+            ${isActive && Number(queue.currentTime) >= 0.5 ? `<span class="wt-meta">${p.playing ? 'Đang phát' : 'Tạm dừng'} · ${fmtDuration(queue.currentTime)}</span>` : ''}
+          </button>
+          <div class="row queue-card-actions">
+            <button type="button" class="btn small${isActive ? '' : ' primary'}" data-action="queue-activate" data-queue-id="${esc(queue.id)}">${isActive ? (p.playing ? 'Tạm dừng' : 'Phát') : 'Phát'}</button>
+            <button type="button" class="btn small ghost" data-action="queue-rename-start" data-queue-id="${esc(queue.id)}">Đổi tên</button>
+            <button type="button" class="btn small ghost" data-action="queue-delete" data-queue-id="${esc(queue.id)}">Xóa</button>
+          </div>
+        </div>`;
+    return `<div class="queue-card${isActive ? ' is-active' : ''}">${head}</div>`;
+  }).join('');
+  let activeHtml = '';
+  if (active) {
+    const rows = active.paths.map((path, index) => {
+      const track = state.trackMap.get(path);
+      if (!track) return '';
+      const isCurrent = index === p.index;
+      const playing = isCurrent && p.playing;
+      return `<div class="queue-track${isCurrent ? ' is-current' : ''}">
+        <button type="button" class="queue-track-main" data-action="queue-play-index" data-queue-id="${esc(active.id)}" data-index="${index}">
+          <span class="queue-track-index muted tabular">${esc(String(index + 1).padStart(2, '0'))}</span>
+          <span class="queue-track-copy">
+            <strong>${esc(track.title || track.filename)}</strong>
+            <span class="wt-meta">${esc(trackArtistName(track))}${track.album ? ` · ${esc(track.album)}` : ''}</span>
+          </span>
+          ${playing ? '<span class="badge tone-info">Đang phát</span>' : ''}
+        </button>
+        <button type="button" class="icon-btn queue-track-remove" data-action="queue-remove-track" data-queue-id="${esc(active.id)}" data-index="${index}" aria-label="Bỏ khỏi hàng đợi: ${esc(track.title || track.filename)}" title="Bỏ khỏi hàng đợi">×</button>
+      </div>`;
+    }).join('');
+    activeHtml = `<div class="queue-section-title">Hàng đợi đang mở <span class="muted">${active.paths.length} bài</span></div>
+      <div class="queue-track-list">${rows || '<p class="wt-meta">Hàng đợi trống.</p>'}</div>`;
+  }
+  body.innerHTML = `<div class="queue-section-title">Hàng đợi của tôi <span class="muted">${queues.length}/${MAX_QUEUES}</span></div>
+    <div class="queue-cards">${cards}</div>
+    ${activeHtml}
+    <p class="field-help">Mỗi hàng đợi giữ riêng bài đang nghe và vị trí phát. Chuyển qua lại giữa tối đa ${MAX_QUEUES} hàng đợi mà không mất chỗ đang nghe.</p>`;
+}
+
+function saveQueueRename() {
+  const form = $('#queue-rename-form');
+  if (!form) return;
+  const id = form.dataset.queueId || state.queueRenamingId;
+  const input = $('#queue-rename-input');
+  const name = String(input ? input.value : state.queueRenameDraft || '').trim();
+  if (!name) {
+    toast('Nhập tên hàng đợi trước khi lưu.', 'warn');
+    return;
+  }
+  const record = (state.player.queues || []).find((queue) => queue.id === id);
+  if (record) {
+    record.name = name;
+    record.updatedAt = Date.now();
+  }
+  state.queueRenamingId = null;
+  state.queueRenameDraft = '';
+  renderQueuePanel();
+  persistPlayerState(true);
+}
+
 function openPanel(name) {
   $$('.side-panel').forEach((panel) => {
     const open = panel.id === `panel-${name}`;
@@ -1159,6 +1277,7 @@ function openPanel(name) {
   const backdrop = $('#panel-backdrop');
   if (backdrop) backdrop.classList.add('show');
   if (name === 'history') renderHistoryPanel();
+  if (name === 'queue') renderQueuePanel();
 }
 
 function closePanels() {
@@ -1479,6 +1598,107 @@ function filteredArtists() {
   }));
 }
 
+function folderPathOf(track) {
+  const path = String((track && track.path) || '');
+  const slash = path.lastIndexOf('/');
+  return slash === -1 ? '' : path.slice(0, slash);
+}
+
+function folderParentPath(path) {
+  const value = String(path || '');
+  const slash = value.lastIndexOf('/');
+  return slash === -1 ? '' : value.slice(0, slash);
+}
+
+function folderDisplayName(path) {
+  const value = String(path || '');
+  if (!value) return 'Gốc thư viện';
+  return value.split('/').pop() || value;
+}
+
+function getFolders() {
+  const tracks = (state.library && state.library.tracks) || [];
+  const map = new Map();
+  const ensure = (path) => {
+    let folder = map.get(path);
+    if (!folder) {
+      folder = { path, name: folderDisplayName(path), tracks: [], children: [], allTracks: [] };
+      map.set(path, folder);
+    }
+    return folder;
+  };
+  for (const track of tracks) {
+    const dir = folderPathOf(track);
+    ensure(dir).tracks.push(track);
+    if (dir) {
+      let parent = folderParentPath(dir);
+      while (parent) {
+        ensure(parent);
+        parent = folderParentPath(parent);
+      }
+    }
+  }
+  for (const folder of map.values()) {
+    if (!folder.path) continue;
+    const parent = map.get(folderParentPath(folder.path));
+    if (parent) parent.children.push(folder);
+  }
+  const collator = new Intl.Collator('vi', { sensitivity: 'base', numeric: true });
+  for (const folder of map.values()) {
+    folder.children.sort((a, b) => collator.compare(a.path, b.path));
+  }
+  const collect = (folder) => {
+    const collected = folder.tracks.slice();
+    for (const child of folder.children) collected.push(...collect(child));
+    folder.allTracks = collected;
+    return collected;
+  };
+  const roots = Array.from(map.values()).filter((folder) => !folder.path || !map.has(folderParentPath(folder.path)));
+  for (const root of roots) collect(root);
+  return Array.from(map.values()).sort((a, b) => collator.compare(a.path || '', b.path || ''));
+}
+
+function filteredFolders() {
+  const query = state.librarySearch.trim().toLowerCase();
+  const filtering = Boolean(query) || state.libraryFilter !== 'all';
+  return getFolders().map((folder) => {
+    const matchedTracks = (folder.allTracks || folder.tracks).filter((track) => trackMatchesGroup(track, state.libraryFilter)
+      && (!query || `${folder.path} ${folder.name} ${libraryTrackHaystack(track)}`.toLowerCase().includes(query)));
+    return { ...folder, matchedTracks };
+  }).filter((folder) => {
+    if (!folder.path && !folder.tracks.length) return false;
+    return filtering ? folder.matchedTracks.length > 0 : true;
+  });
+}
+
+function folderTracks(path) {
+  const collator = new Intl.Collator('vi', { sensitivity: 'base', numeric: true });
+  return ((state.library && state.library.tracks) || [])
+    .filter((track) => folderPathOf(track) === String(path || ''))
+    .sort((a, b) => collator.compare(a.filename || '', b.filename || '')
+      || collator.compare(a.path || '', b.path || ''));
+}
+
+function folderChildFolders(path) {
+  const parent = String(path || '');
+  const node = getFolders().find((folder) => folder.path === parent);
+  if (node) return node.children || [];
+  return getFolders().filter((folder) => folder.path !== parent && folderParentPath(folder.path) === parent);
+}
+
+function folderSummary(folder) {
+  const groups = {};
+  const tracks = (folder && (folder.allTracks && folder.allTracks.length ? folder.allTracks : folder.tracks)) || [];
+  for (const track of tracks) {
+    const group = trackGroup(track);
+    groups[group] = (groups[group] || 0) + 1;
+  }
+  return albumSummary({
+    quality_groups: groups,
+    track_count: tracks.length,
+  });
+}
+
 function fmtTrackDate(ns) {
   const value = Number(ns);
   if (!Number.isFinite(value) || value <= 0) return '—';
@@ -1673,6 +1893,124 @@ function renderArtistsGrid() {
   observeLazyMore();
 }
 
+function renderFoldersGrid() {
+  const grid = $('#folders-grid');
+  if (!grid) return;
+  const folders = filteredFolders();
+  const shown = folders.slice(0, state.libraryFolderLimit);
+  const remaining = folders.length - shown.length;
+  const caption = $('#library-caption');
+  if (caption) {
+    const trackPaths = new Set();
+    folders.forEach((folder) => folder.tracks.forEach((track) => trackPaths.add(track.path)));
+    caption.textContent = `${folders.length} thư mục · ${trackPaths.size} bài trực tiếp`;
+  }
+  const filtering = state.libraryFilter !== 'all' || Boolean(state.librarySearch.trim());
+  if (!shown.length) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">
+      <h3>Không có thư mục phù hợp</h3>
+      <p>Thử xóa bộ lọc hoặc từ khóa tìm kiếm, hoặc làm mới thư viện nếu vừa thay đổi tệp.</p>
+    </div>`;
+  } else {
+    grid.innerHTML = shown.map((folder) => {
+      const summary = folderSummary(folder);
+      const allCount = (folder.allTracks && folder.allTracks.length) || folder.tracks.length;
+      const matching = folder.matchedTracks ? folder.matchedTracks.length : allCount;
+      const countLabel = filtering && matching !== allCount
+        ? `${matching}/${allCount} bài`
+        : (folder.tracks.length
+          ? `${allCount} bài${folder.children.length ? ` · ${folder.children.length} thư mục con` : ''}`
+          : `${folder.children.length} thư mục con · ${allCount} bài`);
+      return `<article class="album-card folder-card">
+        <div class="album-cover-wrap">
+          <button class="album-open-btn" type="button" data-action="open-folder" data-folder="${esc(folder.path)}" data-folder-card="${esc(folder.path)}" aria-label="Mở thư mục ${esc(folder.name)}">
+            <span class="cover folder-cover ${artClass(folder.path || 'root')}" aria-hidden="true">${ICONS.folder}</span>
+          </button>
+          <button class="play-fab" type="button" data-play-folder="${esc(folder.path)}" aria-label="Phát thư mục ${esc(folder.name)}" title="Phát thư mục">${ICONS.play}</button>
+        </div>
+        <div class="album-info">
+          <button class="album-title-btn" type="button" data-action="open-folder" data-folder="${esc(folder.path)}" data-folder-card="${esc(folder.path)}"><strong>${esc(folder.name)}</strong></button>
+          <span class="album-meta">${esc(folder.path || 'Gốc thư viện')}</span>
+          <span class="album-meta album-status-line"><span class="q-dot" style="--tone:var(--${summary.tone})" aria-hidden="true"></span>${esc(countLabel)} · ${esc(summary.label)}</span>
+        </div>
+      </article>`;
+    }).join('');
+  }
+  const more = $('#library-more');
+  if (more) {
+    more.innerHTML = remaining > 0 ? `<div class="row lazy-more" data-lazy-more>
+      <button type="button" class="btn small" data-action="show-more-folders">Hiển thị thêm ${Math.min(LAZY_PAGE_SIZE.folders, remaining)} thư mục</button>
+      <span class="muted">Còn ${remaining} thư mục</span>
+    </div>` : '';
+  }
+  observeLazyMore();
+}
+
+function renderFolderFocusView() {
+  const path = state.folderPath !== null && state.folderPath !== undefined ? String(state.folderPath) : '';
+  const tracks = folderTracks(path);
+  const node = getFolders().find((folder) => folder.path === path);
+  const children = node ? node.children : folderChildFolders(path);
+  const folder = node || { path, name: folderDisplayName(path), tracks, allTracks: tracks, children };
+  const summary = folderSummary(folder);
+  const totalDuration = tracks.reduce((sum, track) => sum + trackDurationSeconds(track), 0);
+  const totalSize = tracks.reduce((sum, track) => sum + (Number(track.size_bytes) || 0), 0);
+  const windowPath = path || 'Gốc thư viện';
+  $('#view').innerHTML = `
+    <div class="album-focus">
+      <div class="detail-back-row">
+        <button class="btn small ghost" type="button" data-action="folder-back">${ICONS.back} Thư mục</button>
+        <span class="muted">${tracks.length} bài${children.length ? ` · ${children.length} thư mục con` : ''}</span>
+      </div>
+      <section class="panel album-hero folder-hero">
+        <span class="cover hero folder-cover ${artClass(path || 'root')}" aria-hidden="true">${ICONS.folder}</span>
+        <div class="album-hero-info">
+          <span class="track-eyebrow">Thư mục</span>
+          <h2>${esc(folderDisplayName(path))}</h2>
+          <p class="album-artist">${esc(windowPath)}${tracks.length ? ` · ${tracks.length} bài · ${fmtDuration(totalDuration)} · ${fmtBytes(totalSize)}` : ''}</p>
+          <p class="album-quality-line"><span class="q-dot" style="--tone:var(--${summary.tone})" aria-hidden="true"></span>${esc(summary.label)} · ${esc(summary.note)}</p>
+          <div class="album-actions">
+            <button class="btn primary" type="button" data-play-folder="${esc(path)}" ${tracks.length ? '' : 'disabled'}>${ICONS.play}<span>${tracks.length ? 'Phát thư mục' : 'Không có bài trực tiếp'}</span></button>
+          </div>
+        </div>
+      </section>
+      ${children.length ? `<section class="panel folder-children-panel" aria-labelledby="folder-children-title">
+        <div class="panel-head">
+          <div>
+            <h2 id="folder-children-title">Thư mục con</h2>
+            <p class="panel-sub">Bấm để mở tiếp bên trong thư mục này.</p>
+          </div>
+          <span class="muted">${children.length}</span>
+        </div>
+        <div class="folder-child-list">
+          ${children.map((child) => `<button type="button" class="folder-child" data-action="open-folder" data-folder="${esc(child.path)}">
+            <span class="folder-child-icon" aria-hidden="true">${ICONS.folder}</span>
+            <span class="folder-child-copy"><strong>${esc(child.name)}</strong><small>${child.tracks.length ? `${child.tracks.length} bài trực tiếp` : `${child.children.length} thư mục con`}${child.children.length && child.tracks.length ? ` · ${child.children.length} thư mục con` : ''}</small></span>
+            <span class="muted">${child.path}</span>
+          </button>`).join('')}
+        </div>
+      </section>` : ''}
+      ${tracks.length ? `<section class="panel track-list-panel" aria-labelledby="folder-tracks-title">
+        <div class="panel-head">
+          <div>
+            <h2 id="folder-tracks-title">Bài hát trong thư mục</h2>
+            <p class="panel-sub">Bấm một bài để phát · nút ⋯ để xem chi tiết kỹ thuật.</p>
+          </div>
+          <span class="muted">${tracks.length} bài</span>
+        </div>
+        <div class="track-list">
+          ${tracks.map((track, index) => galleryTrackRowHtml(track, 'data-play-folder-track', index, { index: index + 1 })).join('')}
+        </div>
+      </section>` : children.length ? '' : `<section class="panel">
+        <div class="empty-state">
+          <h3>Thư mục trống</h3>
+          <p>Không có tệp âm thanh hoặc thư mục con trong thư mục này.</p>
+        </div>
+      </section>`}
+    </div>`;
+  updatePlayIndicators();
+}
+
 function renderLibrarySongs() {
   const container = $('#songs-list');
   if (!container) return;
@@ -1700,13 +2038,17 @@ function renderLibrarySongs() {
 }
 
 function renderLibraryContent() {
-  const mode = state.libraryMode === 'artists' ? 'artists' : state.libraryMode === 'songs' ? 'songs' : 'albums';
+  const mode = state.libraryMode === 'artists' ? 'artists'
+    : state.libraryMode === 'songs' ? 'songs'
+      : state.libraryMode === 'folders' ? 'folders' : 'albums';
   const grid = $('#album-grid');
   const artistsGrid = $('#artists-grid');
+  const foldersGrid = $('#folders-grid');
   const songsPanel = $('#songs-panel');
   const unassigned = $('#library-unassigned');
   if (grid) grid.hidden = mode !== 'albums';
   if (artistsGrid) artistsGrid.hidden = mode !== 'artists';
+  if (foldersGrid) foldersGrid.hidden = mode !== 'folders';
   if (songsPanel) songsPanel.hidden = mode !== 'songs';
   if (unassigned && mode !== 'albums') unassigned.hidden = true;
   $$('[data-library-mode]').forEach((btn) => {
@@ -1715,32 +2057,42 @@ function renderLibraryContent() {
   });
   const search = $('#library-search');
   if (search) {
-    search.placeholder = mode === 'artists' ? 'Tìm nghệ sĩ, album, bài hát…' : mode === 'songs' ? 'Tìm bài hát, nghệ sĩ, album…' : 'Tìm album, nghệ sĩ, bài hát…';
+    search.placeholder = mode === 'artists' ? 'Tìm nghệ sĩ, album, bài hát…'
+      : mode === 'songs' ? 'Tìm bài hát, nghệ sĩ, album…'
+        : mode === 'folders' ? 'Tìm thư mục, đường dẫn, bài hát…'
+          : 'Tìm album, nghệ sĩ, bài hát…';
     if (search.value !== state.librarySearch) search.value = state.librarySearch;
   }
   const filter = $('#library-filter');
   if (filter && filter.value !== state.libraryFilter) filter.value = state.libraryFilter;
   const sort = $('#library-sort-select');
-  if (sort && sort.value !== state.librarySort) sort.value = state.librarySort;
+  if (sort) {
+    sort.hidden = mode !== 'songs';
+    if (sort.value !== state.librarySort) sort.value = state.librarySort;
+  }
   if (mode === 'albums') renderAlbumGrid();
   else if (mode === 'artists') renderArtistsGrid();
+  else if (mode === 'folders') renderFoldersGrid();
   else renderLibrarySongs();
   updatePlayIndicators();
 }
 
 function renderLibraryView() {
-  const mode = state.libraryMode === 'artists' ? 'artists' : state.libraryMode === 'songs' ? 'songs' : 'albums';
+  const mode = state.libraryMode === 'artists' ? 'artists'
+    : state.libraryMode === 'songs' ? 'songs'
+      : state.libraryMode === 'folders' ? 'folders' : 'albums';
   $('#view').innerHTML = `
     <div class="page-head">
       <div>
         <h1 id="library-title">Thư viện</h1>
-        <p class="page-sub">Lọc theo album, nghệ sĩ hoặc bài hát — bấm phát để nghe ngay.</p>
+        <p class="page-sub">Lọc theo album, nghệ sĩ, bài hát hoặc thư mục — bấm phát để nghe ngay.</p>
       </div>
       <div class="page-actions">
         <div class="segmented" role="group" aria-label="Lọc thư viện">
           <button type="button" class="${mode === 'albums' ? 'active' : ''}" data-action="set-library-mode" data-library-mode="albums" data-mode="albums" aria-pressed="${mode === 'albums'}">Album</button>
           <button type="button" class="${mode === 'artists' ? 'active' : ''}" data-action="set-library-mode" data-library-mode="artists" data-mode="artists" aria-pressed="${mode === 'artists'}">Nghệ sĩ</button>
           <button type="button" class="${mode === 'songs' ? 'active' : ''}" data-action="set-library-mode" data-library-mode="songs" data-mode="songs" aria-pressed="${mode === 'songs'}">Bài hát</button>
+          <button type="button" class="${mode === 'folders' ? 'active' : ''}" data-action="set-library-mode" data-library-mode="folders" data-mode="folders" aria-pressed="${mode === 'folders'}">Thư mục</button>
         </div>
       </div>
     </div>
@@ -1767,6 +2119,7 @@ function renderLibraryView() {
         <div class="track-list" id="songs-list"></div>
       </div>
       <div class="album-grid" id="artists-grid" ${mode === 'artists' ? '' : 'hidden'}></div>
+      <div class="album-grid" id="folders-grid" ${mode === 'folders' ? '' : 'hidden'}></div>
       <div id="library-unassigned" hidden></div>
     </div>
     <div id="library-more"></div>`;
@@ -3121,13 +3474,27 @@ function streamUrl(path) {
   return `/api/stream?filepath=${encodeURIComponent(path || '')}`;
 }
 
-function waveformSvg(track) {
+function spectrogramUrl(path, channel = 'all') {
+  const params = new URLSearchParams({ filepath: path || '' });
+  if (channel && channel !== 'all') params.set('channel', channel);
+  return `/api/spectrogram?${params.toString()}`;
+}
+
+function waveformSvg(track, peaks = null) {
   const seed = hashString(track && (track.path || track.title) || 'track');
   const bars = [];
-  for (let i = 0; i < 110; i += 1) {
-    const value = Math.abs(Math.sin(i * 0.27 + seed) * Math.cos(i * 0.08 + seed / 7)) * 0.68
-      + Math.abs(Math.sin(i * 0.63 + seed * 0.31)) * 0.32;
-    const height = Math.max(4, Math.round(value * 46) + 3);
+  const count = 110;
+  const source = Array.isArray(peaks) && peaks.length ? peaks : null;
+  for (let i = 0; i < count; i += 1) {
+    let value;
+    if (source) {
+      const idx = Math.min(source.length - 1, Math.floor(i * source.length / count));
+      value = Math.max(0, Math.min(1, Number(source[idx]) || 0));
+    } else {
+      value = Math.abs(Math.sin(i * 0.27 + seed) * Math.cos(i * 0.08 + seed / 7)) * 0.68
+        + Math.abs(Math.sin(i * 0.63 + seed * 0.31)) * 0.32;
+    }
+    const height = source ? Math.max(3, Math.round(value * 46) + 2) : Math.max(4, Math.round(value * 46) + 3);
     const y = (56 - height) / 2;
     bars.push(`<rect x="${i * 6 + 1}" y="${y.toFixed(1)}" width="4" height="${height}" rx="2"></rect>`);
   }
@@ -3137,6 +3504,195 @@ function waveformSvg(track) {
     <g fill="var(--faint)" opacity="0.32">${path}</g>
     <g fill="var(--accent)" clip-path="url(#wave-clip)">${path}</g>
   </svg>`;
+}
+
+function newQueueId() {
+  return `q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function currentQueueRecord() {
+  const p = state.player;
+  return (p.queues || []).find((queue) => queue.id === p.activeQueueId) || null;
+}
+
+function syncActiveQueuePosition(touch = false) {
+  const p = state.player;
+  const record = currentQueueRecord();
+  if (!record) return;
+  record.index = Math.max(0, Number(p.index) || 0);
+  record.currentTime = Math.max(0, Number(p.currentTime) || 0);
+  if (touch) record.updatedAt = Date.now();
+}
+
+function trimQueueList(keepId = null) {
+  const p = state.player;
+  while (p.queues.length > MAX_QUEUES) {
+    let removeIndex = -1;
+    for (let i = p.queues.length - 1; i >= 0; i -= 1) {
+      if (p.queues[i].id !== keepId) {
+        removeIndex = i;
+        break;
+      }
+    }
+    if (removeIndex === -1) break;
+    p.queues.splice(removeIndex, 1);
+  }
+}
+
+function persistPlayerState(immediate = false) {
+  if (!immediate) {
+    if (playerPersistTimer) return;
+    playerPersistTimer = setTimeout(() => {
+      playerPersistTimer = null;
+      persistPlayerState(true);
+    }, 600);
+    return;
+  }
+  try {
+    syncActiveQueuePosition();
+    const p = state.player;
+    const payload = {
+      activeQueueId: p.activeQueueId,
+      shuffle: Boolean(p.shuffle),
+      repeat: p.repeat,
+      volume: Number(p.volume) || 80,
+      queues: (p.queues || []).slice(0, MAX_QUEUES).map((queue) => ({
+        id: queue.id,
+        key: queue.key || null,
+        name: queue.name || 'Hàng đợi',
+        paths: Array.isArray(queue.paths) ? queue.paths : [],
+        index: Math.max(0, Number(queue.index) || 0),
+        currentTime: Math.round((Number(queue.currentTime) || 0) * 10) / 10,
+        updatedAt: Number(queue.updatedAt) || Date.now(),
+      })),
+    };
+    localStorage.setItem(PLAYER_STORAGE_KEY, JSON.stringify(payload));
+  } catch (e) {}
+}
+
+function schedulePlayerPersist() {
+  persistPlayerState(false);
+}
+
+function updateQueueButtons() {
+  const p = state.player;
+  const count = (p.queues || []).length;
+  const label = count ? `Hàng đợi (${count})` : 'Hàng đợi';
+  ['#queue-button', '#player-queue-btn'].forEach((selector) => {
+    const button = $(selector);
+    if (!button) return;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  });
+}
+
+function renderQueuePanelIfOpen() {
+  const panel = $('#panel-queue');
+  if (panel && panel.classList.contains('open')) renderQueuePanel();
+}
+
+function restorePlayerState() {
+  const p = state.player;
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(PLAYER_STORAGE_KEY) || 'null');
+  } catch (e) {
+    saved = null;
+  }
+  if (!saved || !Array.isArray(saved.queues)) return;
+  p.queues = saved.queues.slice(0, MAX_QUEUES).map((raw) => ({
+    id: String(raw.id || newQueueId()),
+    key: raw.key ? String(raw.key) : null,
+    name: String(raw.name || 'Hàng đợi'),
+    paths: Array.isArray(raw.paths) ? raw.paths.map(String).filter((path) => state.trackMap.has(path)) : [],
+    index: Math.max(0, Number(raw.index) || 0),
+    currentTime: Math.max(0, Number(raw.currentTime) || 0),
+    updatedAt: Number(raw.updatedAt) || Date.now(),
+  })).filter((queue) => queue.paths.length)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_QUEUES);
+  if (Number.isFinite(Number(saved.volume))) {
+    p.volume = Math.max(0, Math.min(100, Number(saved.volume)));
+    if (p.audio) p.audio.volume = p.volume / 100;
+  }
+  p.shuffle = Boolean(saved.shuffle);
+  p.repeat = ['off', 'all', 'one'].includes(saved.repeat) ? saved.repeat : 'off';
+  const active = p.queues.find((queue) => queue.id === saved.activeQueueId) || p.queues[0] || null;
+  if (!active) {
+    p.activeQueueId = null;
+    updateQueueButtons();
+    return;
+  }
+  p.activeQueueId = active.id;
+  active.index = Math.max(0, Math.min(active.paths.length - 1, active.index));
+  const tracks = active.paths.map((path) => state.trackMap.get(path)).filter(Boolean);
+  p.queue = tracks;
+  p.index = Math.min(active.index, Math.max(0, tracks.length - 1));
+  p.track = tracks[p.index] || null;
+  p.currentTime = Math.min(Number(active.currentTime) || 0, trackDurationSeconds(p.track));
+  p.duration = trackDurationSeconds(p.track);
+  p.playing = false;
+  p.pendingSeek = p.currentTime > 0 ? p.currentTime : null;
+  if (p.audio && p.track) {
+    p.audio.pause();
+    p.audio.src = streamUrl(p.track.path);
+    p.audio.volume = Math.max(0, Math.min(1, (Number(p.volume) || 0) / 100));
+  }
+  updatePlayerUI();
+  updatePlayIndicators();
+  updateWaveUI();
+  updateQueueButtons();
+}
+
+function stopPlayer() {
+  const p = state.player;
+  p.playing = false;
+  p.loadToken = {};
+  p.pendingSeek = null;
+  if (p.audio) {
+    try { p.audio.pause(); } catch (e) {}
+    try { p.audio.removeAttribute('src'); } catch (e) {}
+  }
+  p.track = null;
+  p.queue = [];
+  p.index = -1;
+  p.currentTime = 0;
+  p.duration = 0;
+  p.activeQueueId = null;
+  updatePlayerUI();
+  updatePlayIndicators();
+  updateWaveUI();
+  schedulePlayerPersist();
+  renderQueuePanelIfOpen();
+}
+
+function playQueueRecord(record, indexOverride = null, autoplay = true, startTimeOverride = null) {
+  const p = state.player;
+  if (!record) return false;
+  const entries = record.paths.map((path, index) => ({ path, index, track: state.trackMap.get(path) }))
+    .filter((entry) => entry.track);
+  if (!entries.length) {
+    toast('Hàng đợi không còn tệp nào trong thư viện.', 'warn');
+    return false;
+  }
+  const wantedIndex = indexOverride != null ? Number(indexOverride) : Number(record.index) || 0;
+  let target = entries.find((entry) => entry.index === wantedIndex);
+  if (!target) target = entries[Math.min(entries.length - 1, Math.max(0, wantedIndex))] || entries[0];
+  record.paths = entries.map((entry) => entry.path);
+  const tracks = entries.map((entry) => entry.track);
+  const targetIndex = entries.indexOf(target);
+  const startTime = startTimeOverride != null
+    ? Math.max(0, Number(startTimeOverride) || 0)
+    : (indexOverride == null ? Math.max(0, Number(record.currentTime) || 0) : 0);
+  record.index = targetIndex;
+  record.currentTime = startTime;
+  playerStart(tracks, targetIndex, {
+    queueId: record.id,
+    queueName: record.name,
+    autoplay,
+    startTime,
+  });
+  return true;
 }
 
 function initPlayer() {
@@ -3150,6 +3706,8 @@ function initPlayer() {
     if (p.audio !== audio || !p.track || p.pendingSeek != null) return;
     p.currentTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
     if (Number.isFinite(audio.duration) && audio.duration > 0) p.duration = audio.duration;
+    syncActiveQueuePosition();
+    schedulePlayerPersist();
     updatePlayerUI();
     updateWaveUI();
   });
@@ -3163,6 +3721,8 @@ function initPlayer() {
       try { audio.currentTime = target; } catch (e) {}
       p.currentTime = target;
     }
+    syncActiveQueuePosition();
+    schedulePlayerPersist();
     updatePlayerUI();
     updateWaveUI();
   });
@@ -3173,6 +3733,9 @@ function initPlayer() {
     updatePlayerUI();
     updatePlayIndicators();
     updateWaveUI();
+    updateQueueButtons();
+    renderQueuePanelIfOpen();
+    schedulePlayerPersist();
   });
   audio.addEventListener('ended', () => {
     const p = state.player;
@@ -3182,6 +3745,8 @@ function initPlayer() {
       try { audio.currentTime = 0; } catch (e) {}
       const promise = audio.play();
       if (promise && promise.catch) promise.catch(() => {});
+      syncActiveQueuePosition();
+      schedulePlayerPersist();
       updatePlayerUI();
       updateWaveUI();
       return;
@@ -3221,6 +3786,7 @@ function updatePlayerUI() {
   if (!p.track) {
     bar.hidden = true;
     document.body.classList.remove('player-open');
+    updateQueueButtons();
     return;
   }
   bar.hidden = false;
@@ -3273,6 +3839,7 @@ function updatePlayerUI() {
   }
   const volume = $('#player-volume');
   if (volume && document.activeElement !== volume) volume.value = String(p.volume ?? 80);
+  updateQueueButtons();
 }
 
 function updatePlayIndicators() {
@@ -3332,6 +3899,29 @@ function updatePlayIndicators() {
     const active = Boolean(currentPath && track && track.path === currentPath);
     setRow(row, row.querySelector('.row-play-btn'), active, p.playing, track ? track.title : '');
   });
+  $$('[data-play-folder]').forEach((btn) => {
+    const folderPath = btn.dataset.playFolder || '';
+    const tracks = folderTracks(folderPath);
+    const inFolder = Boolean(currentPath && tracks.some((track) => track.path === currentPath));
+    const playing = inFolder && p.playing;
+    const icon = playing ? ICONS.pause : ICONS.play;
+    if (btn.classList.contains('play-fab')) {
+      btn.innerHTML = icon;
+      btn.setAttribute('aria-label', `${playing ? 'Tạm dừng' : 'Phát'} thư mục ${folderDisplayName(folderPath)}`);
+      btn.title = playing ? 'Tạm dừng' : 'Phát thư mục';
+    } else {
+      btn.innerHTML = `${icon}<span>${playing ? 'Tạm dừng' : (tracks.length ? 'Phát thư mục' : 'Không có bài trực tiếp')}</span>`;
+      btn.setAttribute('aria-label', `${playing ? 'Tạm dừng' : 'Phát'} thư mục ${folderDisplayName(folderPath)}`);
+    }
+    btn.classList.toggle('is-playing', playing);
+  });
+  $$('[data-play-folder-track]').forEach((row) => {
+    const index = Number(row.dataset.playFolderTrack);
+    const tracks = folderTracks(state.folderPath !== null && state.folderPath !== undefined ? state.folderPath : '');
+    const track = tracks[index];
+    const active = Boolean(currentPath && track && track.path === currentPath);
+    setRow(row, row.querySelector('.row-play-btn'), active, p.playing, track ? track.title : '');
+  });
   $$('[data-play-song]').forEach((row) => {
     const track = state.trackMap.get(row.dataset.playSong || '');
     const active = Boolean(currentPath && track && track.path === currentPath);
@@ -3362,58 +3952,104 @@ function updateWaveUI() {
 }
 
 function queueForTrack(track) {
-  if (!track) return { queue: [], index: -1 };
+  if (!track) return { queue: [], index: -1, queueKey: null, queueName: 'Hàng đợi' };
   if (track.album_id) {
     const album = albumById(track.album_id);
     if (album) {
       const tracks = albumTracks(album);
       const index = tracks.findIndex((item) => item.path === track.path);
-      if (index !== -1) return { queue: tracks, index };
+      if (index !== -1) {
+        return { queue: tracks, index, queueKey: `album:${album.id}`, queueName: album.album || 'Album' };
+      }
     }
   }
   const tracks = sortLibraryTracks((state.library && state.library.tracks) || []);
   const index = tracks.findIndex((item) => item.path === track.path);
-  if (index !== -1) return { queue: tracks, index };
-  return { queue: [track], index: 0 };
+  if (index !== -1) return { queue: tracks, index, queueKey: 'library:all', queueName: 'Thư viện' };
+  return {
+    queue: [track], index: 0,
+    queueKey: `track:${track.path}`,
+    queueName: track.title || track.filename || 'Bài hát',
+  };
 }
 
-function playerStart(queue, index) {
+function playerStart(queue, index, options = {}) {
   const p = state.player;
   if (!queue || !queue.length) return;
   const safeIndex = Math.max(0, Math.min(queue.length - 1, Number(index) || 0));
   const track = queue[safeIndex];
   if (!track) return;
+  let record = null;
+  if (options.queueId) record = (p.queues || []).find((item) => item.id === options.queueId) || null;
+  else if (options.queueKey) record = (p.queues || []).find((item) => item.key === options.queueKey) || null;
+  else if (options.reuseActive) record = currentQueueRecord();
+  if (!record) {
+    record = {
+      id: options.queueId || newQueueId(),
+      key: options.queueKey || null,
+      name: options.queueName || 'Hàng đợi',
+      paths: [],
+      index: 0,
+      currentTime: 0,
+      updatedAt: Date.now(),
+    };
+    p.queues = p.queues || [];
+    p.queues.unshift(record);
+    trimQueueList(record.id);
+  } else {
+    if (!options.reuseActive) {
+      if (options.queueKey && !options.queueId) record.key = options.queueKey;
+      if (options.queueName) record.name = options.queueName;
+      p.queues = [record, ...p.queues.filter((item) => item.id !== record.id)];
+    } else if (options.queueName) {
+      record.name = options.queueName;
+    }
+  }
+  const paths = queue.map((item) => item.path).filter(Boolean);
+  record.paths = paths;
+  record.index = safeIndex;
+  const startTime = Math.max(0, Number(options.startTime) || 0);
+  record.currentTime = startTime;
+  record.updatedAt = Date.now();
+  p.activeQueueId = record.id;
   p.queue = queue.slice();
   p.index = safeIndex;
   p.track = track;
-  p.currentTime = 0;
+  p.currentTime = startTime;
   p.duration = trackDurationSeconds(track);
-  p.playing = true;
+  p.playing = options.autoplay !== false;
   const token = {};
   p.loadToken = token;
-  p.pendingSeek = null;
+  p.pendingSeek = startTime > 0 ? startTime : null;
   const audio = p.audio;
   if (audio) {
     try { audio.pause(); } catch (e) {}
     audio.src = streamUrl(track.path);
     audio.volume = Math.max(0, Math.min(1, (Number(p.volume) || 0) / 100));
-    try { audio.currentTime = 0; } catch (e) {}
-    const promise = audio.play();
-    if (promise && promise.catch) {
-      promise.catch((err) => {
-        if (p.loadToken !== token) return;
-        if (err && err.name === 'AbortError') return;
-        p.playing = false;
-        updatePlayerUI();
-        updatePlayIndicators();
-        updateWaveUI();
-        toast(`Không phát được “${track.title || track.filename}”: ${(err && (err.message || err.name)) || 'lỗi phát'}`, 'danger');
-      });
+    if (!p.pendingSeek) {
+      try { audio.currentTime = 0; } catch (e) {}
+    }
+    if (p.playing) {
+      const promise = audio.play();
+      if (promise && promise.catch) {
+        promise.catch((err) => {
+          if (p.loadToken !== token) return;
+          if (err && err.name === 'AbortError') return;
+          p.playing = false;
+          updatePlayerUI();
+          updatePlayIndicators();
+          updateWaveUI();
+          renderQueuePanelIfOpen();
+          toast(`Không phát được “${track.title || track.filename}”: ${(err && (err.message || err.name)) || 'lỗi phát'}`, 'danger');
+        });
+      }
     }
   }
   updatePlayerUI();
   updatePlayIndicators();
   updateWaveUI();
+  renderQueuePanelIfOpen();
+  persistPlayerState(true);
 }
 
 function playerPause() {
@@ -3423,9 +4059,12 @@ function playerPause() {
   if (p.audio) {
     try { p.audio.pause(); } catch (e) {}
   }
+  syncActiveQueuePosition();
   updatePlayerUI();
   updatePlayIndicators();
   updateWaveUI();
+  renderQueuePanelIfOpen();
+  persistPlayerState(true);
 }
 
 function playerResume() {
@@ -3436,8 +4075,10 @@ function playerResume() {
   p.loadToken = token;
   const audio = p.audio;
   if (audio) {
+    if (!audio.getAttribute('src')) audio.src = streamUrl(p.track.path);
     if (playerDuration() && (Number(p.currentTime) || 0) >= playerDuration() - 0.15) {
       p.currentTime = 0;
+      p.pendingSeek = null;
       try { audio.currentTime = 0; } catch (e) {}
     }
     audio.volume = Math.max(0, Math.min(1, (Number(p.volume) || 0) / 100));
@@ -3450,13 +4091,17 @@ function playerResume() {
         updatePlayerUI();
         updatePlayIndicators();
         updateWaveUI();
+        renderQueuePanelIfOpen();
         toast(`Không phát được “${p.track ? (p.track.title || p.track.filename) : ''}”: ${(err && (err.message || err.name)) || 'lỗi phát'}`, 'danger');
       });
     }
   }
+  syncActiveQueuePosition();
   updatePlayerUI();
   updatePlayIndicators();
   updateWaveUI();
+  renderQueuePanelIfOpen();
+  persistPlayerState(true);
 }
 
 function playerToggle() {
@@ -3482,14 +4127,17 @@ function playerNext(auto = false) {
         p.playing = false;
         p.currentTime = playerDuration();
         if (p.audio) { try { p.audio.pause(); } catch (e) {} }
+        syncActiveQueuePosition();
         updatePlayerUI();
         updatePlayIndicators();
         updateWaveUI();
+        renderQueuePanelIfOpen();
+        persistPlayerState(true);
         return;
       }
     }
   }
-  playerStart(p.queue.slice(), nextIndex);
+  playerStart(p.queue.slice(), nextIndex, { reuseActive: true });
 }
 
 function playerPrev() {
@@ -3501,19 +4149,21 @@ function playerPrev() {
   }
   let prevIndex = p.index - 1;
   if (prevIndex < 0) prevIndex = p.queue.length - 1;
-  playerStart(p.queue.slice(), prevIndex);
+  playerStart(p.queue.slice(), prevIndex, { reuseActive: true });
 }
 
 function toggleShuffle() {
   const p = state.player;
   p.shuffle = !p.shuffle;
   updatePlayerUI();
+  persistPlayerState(true);
 }
 
 function cycleRepeat() {
   const p = state.player;
   p.repeat = p.repeat === 'off' ? 'all' : p.repeat === 'all' ? 'one' : 'off';
   updatePlayerUI();
+  persistPlayerState(true);
 }
 
 function seekPlayer(ratio) {
@@ -3532,8 +4182,11 @@ function seekPlayer(ratio) {
       p.pendingSeek = target;
     }
   }
+  syncActiveQueuePosition();
   updatePlayerUI();
   updateWaveUI();
+  renderQueuePanelIfOpen();
+  persistPlayerState(true);
 }
 
 function togglePlay() {
@@ -3545,8 +4198,8 @@ function togglePlay() {
     playerToggle();
     return;
   }
-  const { queue, index } = queueForTrack(track);
-  playerStart(queue, index);
+  const { queue, index, queueKey, queueName } = queueForTrack(track);
+  playerStart(queue, index, { queueKey, queueName });
 }
 
 function playAlbum(albumId) {
@@ -3559,7 +4212,7 @@ function playAlbum(albumId) {
     playerToggle();
     return;
   }
-  playerStart(tracks, 0);
+  playerStart(tracks, 0, { queueKey: `album:${album.id}`, queueName: album.album || 'Album' });
 }
 
 function playAlbumTrack(albumId, index) {
@@ -3573,7 +4226,7 @@ function playAlbumTrack(albumId, index) {
     playerToggle();
     return;
   }
-  playerStart(tracks, index);
+  playerStart(tracks, index, { queueKey: `album:${album.id}`, queueName: album.album || 'Album' });
 }
 
 function playArtist(artistId) {
@@ -3584,7 +4237,7 @@ function playArtist(artistId) {
     playerToggle();
     return;
   }
-  playerStart(artist.tracks, 0);
+  playerStart(artist.tracks, 0, { queueKey: `artist:${artist.id}`, queueName: artist.name || 'Nghệ sĩ' });
 }
 
 function playArtistTrack(artistId, index) {
@@ -3596,7 +4249,7 @@ function playArtistTrack(artistId, index) {
     playerToggle();
     return;
   }
-  playerStart(artist.tracks, index);
+  playerStart(artist.tracks, index, { queueKey: `artist:${artist.id}`, queueName: artist.name || 'Nghệ sĩ' });
 }
 
 function playSongByPath(path) {
@@ -3610,12 +4263,47 @@ function playSongByPath(path) {
   const list = state.songListQueue || [];
   let queue = list;
   let index = list.findIndex((item) => item.path === track.path);
+  let queueKey = 'songs:library';
+  let queueName = 'Thư viện · Bài hát';
   if (index === -1) {
     const fallback = queueForTrack(track);
     queue = fallback.queue;
     index = fallback.index;
+    queueKey = fallback.queueKey;
+    queueName = fallback.queueName;
   }
-  if (index !== -1) playerStart(queue, index);
+  if (index !== -1) playerStart(queue, index, { queueKey, queueName });
+}
+
+function playFolder(folderPath) {
+  const path = String(folderPath || '');
+  const tracks = folderTracks(path);
+  if (!tracks.length) return;
+  const p = state.player;
+  if (p.track && tracks.some((track) => track.path === p.track.path)) {
+    playerToggle();
+    return;
+  }
+  playerStart(tracks, 0, {
+    queueKey: `folder:${path}`,
+    queueName: folderDisplayName(path),
+  });
+}
+
+function playFolderTrack(index) {
+  const path = state.folderPath !== null && state.folderPath !== undefined ? String(state.folderPath) : '';
+  const tracks = folderTracks(path);
+  const track = tracks[index];
+  if (!track) return;
+  const p = state.player;
+  if (p.track && p.track.path === track.path) {
+    playerToggle();
+    return;
+  }
+  playerStart(tracks, index, {
+    queueKey: `folder:${path}`,
+    queueName: folderDisplayName(path),
+  });
 }
 
 /* --------------------------------------------------------------------------
@@ -3687,6 +4375,11 @@ function browseTracks() {
   state.drawerError = null;
   state.drawerLoading = false;
   state.drawerPickerSearch = '';
+  state.trackAnalysis = null;
+  state.trackAnalysisPath = null;
+  state.trackAnalysisLoading = false;
+  state.trackAnalysisError = null;
+  state.spectrogramChannel = 'all';
   resetMetadataEditorState();
   resetRenameState();
   renderDrawer();
@@ -3702,6 +4395,11 @@ function openTrack(path) {
   state.drawerLoading = true;
   state.drawerError = null;
   state.drawerTab = 'overview';
+  state.trackAnalysis = null;
+  state.trackAnalysisPath = null;
+  state.trackAnalysisLoading = false;
+  state.trackAnalysisError = null;
+  state.spectrogramChannel = 'all';
   resetMetadataEditorState();
   resetRenameState();
   const drawer = $('#track-inspector');
@@ -3711,6 +4409,12 @@ function openTrack(path) {
 }
 
 async function loadTrackDetail(path) {
+  if (state.trackAnalysisPath === path) {
+    state.trackAnalysis = null;
+    state.trackAnalysisPath = null;
+    state.trackAnalysisLoading = false;
+    state.trackAnalysisError = null;
+  }
   try {
     const detail = await api(`/api/track?filepath=${encodeURIComponent(path)}`);
     if (state.trackPath !== path) return;
@@ -3743,6 +4447,11 @@ function closeDrawer() {
   state.drawerError = null;
   state.drawerLoading = false;
   state.drawerPickerSearch = '';
+  state.trackAnalysis = null;
+  state.trackAnalysisPath = null;
+  state.trackAnalysisLoading = false;
+  state.trackAnalysisError = null;
+  state.spectrogramChannel = 'all';
   resetMetadataEditorState();
   resetRenameState();
   document.body.classList.remove('inspector-open');
@@ -3897,7 +4606,7 @@ function openSpectrogram(path, title) {
   state.spectrogramPath = path;
   state.spectrogramTitle = title || '';
   state.spectrogramZoom = false;
-  img.src = `/api/spectrogram?filepath=${encodeURIComponent(path)}`;
+  img.src = spectrogramUrl(path, state.spectrogramChannel);
   img.alt = `Phổ tần của ${title || path}`;
   img.classList.remove('zoomed');
   const sub = $('#spectrogram-modal-sub');
@@ -3980,6 +4689,7 @@ function renderDrawer() {
   const tabs = [
     ['overview', 'Tổng quan'],
     ['quality', 'Chất lượng'],
+    ['audio', 'Âm thanh'],
     ['spectrum', 'Phổ tần'],
   ];
   drawer.innerHTML = `
@@ -4006,7 +4716,7 @@ function renderDrawer() {
     <div class="wave-panel" aria-label="Nghe thử">
       <button class="play-btn" type="button" data-action="play-toggle" aria-label="Phát bài này" title="Phát">${ICONS.play}</button>
       <div class="wave-wrap">
-        ${waveformSvg(track)}
+        ${waveformSvg(track, state.trackAnalysis && state.trackAnalysisPath === track.path ? state.trackAnalysis.waveform : null)}
         <div class="wave-meta">
           <span id="wave-time">0:00 / ${fmtDuration(trackDurationSeconds(track)).replace(/^—$/, '0:00')}</span>
           <span>Nghe từ /api/stream · bấm waveform để tua</span>
@@ -4368,6 +5078,17 @@ function updatePlayerTrackPath(oldPath, newPath, filename = '') {
   if (!oldPath || !newPath || oldPath === newPath) return false;
   const nextFilename = filename || newPath.split('/').pop() || '';
   let changed = false;
+  let queuesChanged = false;
+  if (Array.isArray(p.queues)) {
+    p.queues.forEach((queue) => {
+      if (!Array.isArray(queue.paths)) return;
+      const nextPaths = queue.paths.map((path) => (path === oldPath ? newPath : path));
+      if (nextPaths.some((path, index) => path !== queue.paths[index])) {
+        queue.paths = nextPaths;
+        queuesChanged = true;
+      }
+    });
+  }
   if (p.track && p.track.path === oldPath) {
     p.track = { ...p.track, path: newPath, filename: nextFilename };
     changed = true;
@@ -4376,21 +5097,26 @@ function updatePlayerTrackPath(oldPath, newPath, filename = '') {
     p.queue = p.queue.map((item) => item.path === oldPath
       ? { ...item, path: newPath, filename: nextFilename } : item);
   }
-  if (!changed) return false;
-  if (p.audio) {
-    const position = Number(p.currentTime) || 0;
-    const wasPlaying = p.playing;
-    p.audio.src = streamUrl(newPath);
-    try { p.audio.currentTime = position; } catch (e) {}
-    if (wasPlaying) {
-      const promise = p.audio.play();
-      if (promise && promise.catch) promise.catch(() => {});
+  if (changed) {
+    if (p.audio) {
+      const position = Number(p.currentTime) || 0;
+      const wasPlaying = p.playing;
+      p.audio.src = streamUrl(newPath);
+      try { p.audio.currentTime = position; } catch (e) {}
+      if (wasPlaying) {
+        const promise = p.audio.play();
+        if (promise && promise.catch) promise.catch(() => {});
+      }
     }
+    updatePlayerUI();
+    updatePlayIndicators();
+    updateWaveUI();
   }
-  updatePlayerUI();
-  updatePlayIndicators();
-  updateWaveUI();
-  return true;
+  if (changed || queuesChanged) {
+    renderQueuePanelIfOpen();
+    persistPlayerState(true);
+  }
+  return changed;
 }
 
 async function saveRename() {
@@ -4487,6 +5213,201 @@ async function chooseDuplicateKeeper(el) {
   }
 }
 
+async function loadTrackAnalysis(path, force = false) {
+  if (!path) return;
+  if (!force && state.trackAnalysisPath === path && state.trackAnalysis) {
+    if (state.drawerTab === 'audio') renderDrawerBody();
+    return;
+  }
+  if (state.trackAnalysisLoading && state.trackAnalysisPath === path) return;
+  state.trackAnalysisPath = path;
+  state.trackAnalysis = null;
+  state.trackAnalysisLoading = true;
+  state.trackAnalysisError = null;
+  if (state.drawerTab === 'audio') renderDrawerBody();
+  try {
+    const data = await api(`/api/audio-analysis?filepath=${encodeURIComponent(path)}${force ? '&refresh=true' : ''}`);
+    if (state.trackAnalysisPath !== path) return;
+    state.trackAnalysis = data;
+    state.trackAnalysisLoading = false;
+    state.trackAnalysisError = null;
+    updateWaveformFromAnalysis(path, data);
+    if (state.trackPath === path && state.drawerTab === 'audio') renderDrawerBody();
+  } catch (e) {
+    if (state.trackAnalysisPath !== path) return;
+    state.trackAnalysisError = e.message || 'Không phân tích được âm thanh.';
+    state.trackAnalysisLoading = false;
+    if (state.trackPath === path && state.drawerTab === 'audio') renderDrawerBody();
+  }
+}
+
+function updateWaveformFromAnalysis(path, data) {
+  if (!state.drawerOpen || state.trackPath !== path || !Array.isArray(data.waveform) || !data.waveform.length) return;
+  const svg = $('#waveform');
+  if (!svg) return;
+  const track = (state.trackDetail && state.trackDetail.track) || state.trackMap.get(path) || { path };
+  svg.outerHTML = waveformSvg(track, data.waveform);
+  updateWaveUI();
+}
+
+function fmtMetricNumber(value, digits = 1, signed = false) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
+  const num = Number(value);
+  const text = num.toFixed(digits).replace('.', ',');
+  return signed && num > 0 ? `+${text}` : text;
+}
+
+function fmtMetricClock(seconds) {
+  if (seconds === null || seconds === undefined || !Number.isFinite(Number(seconds))) return '';
+  const total = Math.max(0, Number(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = (total % 60).toFixed(1).padStart(4, '0');
+  if (hours) return `${hours}:${String(minutes).padStart(2, '0')}:${secs}`;
+  return `${minutes}:${secs}`;
+}
+
+function audioMetricCell(label, value, opts = {}) {
+  const { help = '', sub = '', digits = 1, unit = '', signed = false, formatter = null } = opts;
+  let display;
+  if (formatter) display = formatter(value);
+  else if (value === null || value === undefined || Number.isNaN(Number(value))) display = '—';
+  else display = fmtMetricNumber(value, digits, signed) + (unit ? ` ${unit}` : '');
+  return `<div class="audio-metric">
+    <dt><span>${esc(label)}</span>${help ? `<span class="metric-help" role="img" aria-label="${esc(help)}" title="${esc(help)}">i</span>` : ''}</dt>
+    <dd>${esc(display)}${sub ? `<span class="audio-metric-sub">${esc(sub)}</span>` : ''}</dd>
+  </div>`;
+}
+
+function renderAudioAnalysis(container, track) {
+  const isCurrentPath = state.trackAnalysisPath === track.path;
+  if (state.trackAnalysisLoading && isCurrentPath) {
+    container.innerHTML = `<div class="drawer-section audio-analysis">
+      <div class="row-between">
+        <div><h3>Phân tích âm thanh</h3><p class="wt-meta">Đo trực tiếp từ tệp</p></div>
+      </div>
+      <div class="empty-state"><span class="wt-spinner" aria-hidden="true"></span><p>Đang phân tích âm thanh…</p></div>
+    </div>`;
+    return;
+  }
+  if (state.trackAnalysisError && isCurrentPath) {
+    container.innerHTML = `<div class="drawer-section audio-analysis">
+      <div class="row-between">
+        <div><h3>Phân tích âm thanh</h3><p class="wt-meta">Đo trực tiếp từ tệp</p></div>
+        <button type="button" class="wt-button wt-small" data-action="reload-track-analysis">Thử lại</button>
+      </div>
+      <div class="notice danger"><span>${esc(state.trackAnalysisError)}</span></div>
+    </div>`;
+    return;
+  }
+  const data = isCurrentPath ? state.trackAnalysis : null;
+  if (!data) {
+    container.innerHTML = `<div class="drawer-section audio-analysis">
+      <div class="row-between">
+        <div><h3>Phân tích âm thanh</h3><p class="wt-meta">Đo trực tiếp từ tệp</p></div>
+      </div>
+      <div class="empty-state">
+        <p>Chưa có dữ liệu phân tích âm thanh cho bài này.</p>
+        <button type="button" class="wt-button wt-primary" data-action="reload-track-analysis">Phân tích âm thanh</button>
+      </div>
+    </div>`;
+    return;
+  }
+  const bands = data.bands || {};
+  const loudness = data.loudness || {};
+  const gain = data.gain || {};
+  const clipping = data.clipping || {};
+  const silence = data.silence || {};
+  const internalRegions = Array.isArray(silence.internal_regions) ? silence.internal_regions : [];
+  const firstRegion = internalRegions[0];
+  const channelLabel = data.channels === 1 ? 'Mono' : `${data.channels} kênh`;
+  const formatSub = [channelLabel, data.source_sample_rate ? `${data.source_sample_rate} Hz` : '', data.bit_depth ? `${data.bit_depth}-bit` : '']
+    .filter(Boolean).join(' · ');
+  const bandHelp = 'Mức năng lượng trung bình theo dải tần, tính tương đối so với toàn dải (dB).';
+  const channelsHtml = (data.channels_detail || []).map((channel) => `<div class="audio-channel-row">
+    <div class="audio-channel-head">
+      <strong>${esc(channel.label)}</strong>
+      <span>Đỉnh ${esc(fmtMetricNumber(channel.peak_dbfs, 1))} dBFS · RMS ${esc(fmtMetricNumber(channel.rms_dbfs, 1))} dBFS</span>
+    </div>
+    <div class="audio-channel-meta">Crest ${esc(fmtMetricNumber(channel.crest_db, 1))} dB · ${channel.dr == null ? 'DR —' : `DR ${esc(Math.round(Number(channel.dr)))}`}</div>
+  </div>`).join('');
+  const afterGainSub = gain.after_suggested_gain_dbtp != null && Number(gain.after_suggested_gain_dbtp) > 0
+    ? 'Có thể vượt 0 dBTP' : 'An toàn dưới 0 dBTP';
+  const silenceMidSub = firstRegion
+    ? `${fmtMetricClock(firstRegion.start)} – ${fmtMetricClock(firstRegion.end)}${internalRegions.length > 1 ? ` · +${internalRegions.length - 1} khoảng` : ''}`
+    : '';
+  container.innerHTML = `<div class="drawer-section audio-analysis">
+    <div class="row-between audio-analysis-head">
+      <div>
+        <h3>Phân tích âm thanh</h3>
+        <p class="wt-meta">${esc(formatSub)}</p>
+      </div>
+      <button type="button" class="wt-button wt-small" data-action="reload-track-analysis">Phân tích lại</button>
+    </div>
+
+    <section class="audio-section">
+      <h4>Cân bằng phổ</h4>
+      <dl class="audio-metric-grid">
+        ${audioMetricCell('Bass', bands.bass_db, { unit: 'dB', help: `${bandHelp} Dải 60–250 Hz.` })}
+        ${audioMetricCell('Mid', bands.mid_db, { unit: 'dB', help: `${bandHelp} Dải 250 Hz – 2 kHz.` })}
+        ${audioMetricCell('Treble', bands.treble_db, { unit: 'dB', help: `${bandHelp} Dải 2–20 kHz.` })}
+        ${audioMetricCell('Hạ âm', bands.sub_bass_db, { unit: 'dB', help: `${bandHelp} Dải 20–60 Hz.` })}
+        ${audioMetricCell('Siêu âm', bands.ultrasonic_db, { unit: 'dB', help: `${bandHelp} Trên 20 kHz.` })}
+      </dl>
+    </section>
+
+    <section class="audio-section">
+      <h4>Đỉnh &amp; biên độ</h4>
+      <dl class="audio-metric-grid">
+        ${audioMetricCell('Đỉnh', data.peak_dbfs, { unit: 'dBFS', help: 'Mức mẫu lớn nhất (dBFS) và thời điểm đạt đỉnh.', sub: data.peak_time != null ? `tại ${fmtMetricClock(data.peak_time)}` : '' })}
+        ${audioMetricCell('Đỉnh thực', data.true_peak_dbtp, { unit: 'dBTP', help: 'True peak lấy mẫu vượt tần số (dBTP); thời điểm theo khung 0,1 giây.', sub: data.true_peak_time != null ? `tại ${fmtMetricClock(data.true_peak_time)}` : '' })}
+        ${audioMetricCell('Độ lệch DC', data.dc_offset_percent, { unit: '%', digits: 4, help: 'Độ lệch một chiều lớn nhất trên các kênh, tính theo % toàn thang.' })}
+        ${audioMetricCell('RMS', data.rms_dbfs, { unit: 'dBFS', help: 'Mức căn bậc hai trung bình (dBFS) trên toàn bộ tệp.' })}
+        ${audioMetricCell('Dải động', data.dynamic_range, { help: data.dr_method || 'Ước lượng dải động từ các block 3 giây.', formatter: (v) => v == null ? '—' : `DR${Math.round(Number(v))}` })}
+      </dl>
+    </section>
+
+    <section class="audio-section">
+      <h4>Theo kênh</h4>
+      <div class="audio-channel-list">${channelsHtml || '<p class="wt-meta">Không có thông tin kênh.</p>'}</div>
+    </section>
+
+    <section class="audio-section">
+      <h4>Độ to &amp; khuếch đại</h4>
+      <dl class="audio-metric-grid">
+        ${audioMetricCell('Độ to', loudness.integrated_lufs, { unit: 'LUFS', help: 'EBU R128 integrated loudness (LUFS).' })}
+        ${audioMetricCell('LRA', loudness.lra_lu, { unit: 'LU', help: 'Loudness range (LRA) theo EBU R128.' })}
+        ${audioMetricCell('PLR', loudness.plr_db, { unit: 'dB', help: 'Peak-to-loudness ratio = true peak (dBTP) − integrated loudness (LUFS).' })}
+        ${audioMetricCell('Tức thời tối đa', loudness.momentary_max_lufs, { unit: 'LUFS', help: 'Momentary loudness cao nhất (cửa sổ 400 ms).', sub: loudness.momentary_max_time != null ? `tại ${fmtMetricClock(loudness.momentary_max_time)}` : '' })}
+        ${audioMetricCell('Ngắn hạn tối đa', loudness.short_term_max_lufs, { unit: 'LUFS', help: 'Short-term loudness cao nhất (cửa sổ 3 giây).', sub: loudness.short_term_max_time != null ? `tại ${fmtMetricClock(loudness.short_term_max_time)}` : '' })}
+        ${audioMetricCell('Khuếch đại bài hát đề xuất', gain.suggested_track_gain_db, { unit: 'dB', digits: 2, signed: true, help: 'ReplayGain 2.0: -18 LUFS trừ integrated loudness.' })}
+        ${audioMetricCell('Khuếch đại trong album', gain.album_gain_db, { help: 'Chênh lệch giữa mục tiêu -18 LUFS và độ to tổng hợp của cả album.', formatter: (v) => v == null ? 'Không có album' : `${fmtMetricNumber(v, 2, true)} dB`, sub: gain.album_track_count > 1 && gain.album_gain_db != null ? `${gain.album_track_count} bài` : '' })}
+        ${audioMetricCell('Khoảng dự trữ', gain.headroom_db, { unit: 'dB', digits: 2, signed: true, help: 'Khoảng dự trữ tới ngưỡng đỉnh -1 dBTP.' })}
+        ${audioMetricCell('Sau khuếch đại đề xuất', gain.after_suggested_gain_dbtp, { unit: 'dBTP', digits: 2, signed: true, help: 'True peak sau khi cộng mức khuếch đại đề xuất.', sub: afterGainSub })}
+        ${audioMetricCell('Sau khuếch đại trong album', gain.after_album_gain_dbtp, { help: 'True peak sau khi cộng album gain.', formatter: (v) => v == null ? 'Không có album' : `${fmtMetricNumber(v, 2, true)} dBTP`, sub: Number(gain.after_album_gain_dbtp) > 0 ? 'Có thể vượt 0 dBTP' : '' })}
+        ${audioMetricCell('Vỡ tiếng', clipping.detected, { help: 'Có chuỗi mẫu chạm ngưỡng toàn thang từ 3 mẫu liên tiếp hoặc mẫu vượt 1.0 (float).', formatter: (v) => v ? 'Có dấu hiệu' : 'Không có', sub: clipping.detected ? `${clipping.full_scale_samples || 0} mẫu chạm ngưỡng` : '' })}
+      </dl>
+    </section>
+
+    <section class="audio-section">
+      <h4>Khoảng lặng</h4>
+      <dl class="audio-metric-grid">
+        ${audioMetricCell('Khoảng lặng đầu', silence.intro_seconds, { help: 'Thời gian im lặng dưới -60 dBFS ở đầu bài.', formatter: (v) => v == null ? '—' : `${fmtMetricNumber(v, 2)} s` })}
+        ${audioMetricCell('Khoảng lặng cuối', silence.outro_seconds, { help: 'Thời gian im lặng dưới -60 dBFS ở cuối bài.', formatter: (v) => v == null ? '—' : `${fmtMetricNumber(v, 2)} s` })}
+        ${audioMetricCell('Khoảng lặng giữa bài', internalRegions.length, { help: 'Các khoảng im lặng dài từ 0,5 giây ở giữa bài.', formatter: (v) => v ? `${v} khoảng` : 'Không có', sub: silenceMidSub })}
+      </dl>
+    </section>
+
+    <details class="drawer-details">
+      <summary>Phương pháp đo</summary>
+      <div class="drawer-details-body">
+        <p class="wt-meta">${esc(data.method || '')}</p>
+        <p class="wt-meta">${esc(data.dr_method || '')}</p>
+      </div>
+    </details>
+  </div>`;
+}
+
 function renderDrawerBody() {
   const container = $('#drawer-tab-content');
   if (!container || !state.trackDetail) return;
@@ -4499,7 +5420,12 @@ function renderDrawerBody() {
   const result = state.drawerResult ?? state.trackDetail.result ?? null;
   const quality = (result && result.quality) || track.quality;
   if (state.drawerTab === 'spectrum') {
-    const src = `/api/spectrogram?filepath=${encodeURIComponent(track.path)}`;
+    const isMono = Number(track.channels || 0) === 1;
+    const availableChannels = isMono ? ['all'] : ['all', 'left', 'right'];
+    if (!availableChannels.includes(state.spectrogramChannel)) state.spectrogramChannel = 'all';
+    const channel = state.spectrogramChannel;
+    const channelLabel = channel === 'left' ? 'Kênh trái (L)' : channel === 'right' ? 'Kênh phải (R)' : (isMono ? 'Mono' : 'Tất cả kênh');
+    const src = spectrogramUrl(track.path, channel);
     container.innerHTML = `
       <div class="drawer-section">
         <div class="row-between">
@@ -4509,12 +5435,22 @@ function renderDrawerBody() {
           </div>
           <button type="button" class="wt-button wt-small" data-action="open-spectrogram" data-path="${esc(track.path)}" data-title="${esc(track.title)}">Mở popup</button>
         </div>
+        <div class="row-between spectrum-channel-row">
+          <div class="segmented spectrum-channel-seg" role="group" aria-label="Kênh phổ tần">
+            ${availableChannels.map((key) => `<button type="button" class="${channel === key ? 'active' : ''}" data-action="set-spectrogram-channel" data-channel="${key}" aria-pressed="${channel === key}">${key === 'all' ? 'Tất cả' : key === 'left' ? 'L' : 'R'}</button>`).join('')}
+          </div>
+          <span class="wt-meta">${esc(channelLabel)}</span>
+        </div>
         <button type="button" class="spectrogram-trigger" data-action="open-spectrogram" data-path="${esc(track.path)}" data-title="${esc(track.title)}" aria-label="Mở popup phổ tần của ${esc(track.title)}">
-          <img class="spectrogram" alt="Phổ tần của ${esc(track.title)}" src="${src}" loading="lazy" decoding="async">
+          <img class="spectrogram" alt="Phổ tần ${esc(channelLabel.toLowerCase())} của ${esc(track.title)}" src="${src}" loading="lazy" decoding="async">
           <span class="spectrogram-hint">Phóng to</span>
         </button>
-        <p class="field-help">Ảnh phổ do FFmpeg tạo từ tệp; đọc cùng các chỉ số ở tab Chất lượng.</p>
+        <p class="field-help">Ảnh phổ do FFmpeg tạo từ tệp; đọc cùng các chỉ số ở tab Âm thanh và Chất lượng.</p>
       </div>`;
+    return;
+  }
+  if (state.drawerTab === 'audio') {
+    renderAudioAnalysis(container, track);
     return;
   }
   if (state.drawerTab === 'overview') {
@@ -4728,6 +5664,7 @@ async function runAction(action, el, event) {
       state.libraryFilter = el.dataset.filter || 'all';
       state.libraryUnassignedLimit = 12;
       state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
+      state.libraryFolderLimit = LAZY_PAGE_SIZE.folders;
       state.libraryListLimit = LAZY_PAGE_SIZE.songs;
       renderLibraryView();
       return;
@@ -4738,6 +5675,10 @@ async function runAction(action, el, event) {
       return;
     case 'show-more-library-albums':
       state.libraryAlbumLimit += LAZY_PAGE_SIZE.albums;
+      renderLibraryContent();
+      return;
+    case 'show-more-folders':
+      state.libraryFolderLimit += LAZY_PAGE_SIZE.folders;
       renderLibraryContent();
       return;
     case 'library-sort': {
@@ -4754,12 +5695,14 @@ async function runAction(action, el, event) {
       return;
     case 'set-library-mode': {
       const mode = el.dataset.mode || el.dataset.libraryMode;
-      if (!['albums', 'artists', 'songs'].includes(mode)) return;
+      if (!['albums', 'artists', 'songs', 'folders'].includes(mode)) return;
       state.libraryMode = mode;
       state.albumId = null;
       state.artistId = null;
+      state.folderPath = null;
       if (mode === 'songs') state.libraryListLimit = LAZY_PAGE_SIZE.songs;
       if (mode === 'albums') state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
+      if (mode === 'folders') state.libraryFolderLimit = LAZY_PAGE_SIZE.folders;
       state.libraryScroll = 0;
       syncHash(true);
       renderLibraryView();
@@ -4771,16 +5714,40 @@ async function runAction(action, el, event) {
       state.libraryScroll = window.scrollY;
       state.artistId = id;
       state.albumId = null;
+      state.folderPath = null;
       state.libraryMode = 'artists';
       syncHash();
       render();
       window.scrollTo(0, 0);
       return;
     }
+    case 'open-folder': {
+      const path = el.dataset.folder !== undefined ? el.dataset.folder : '';
+      state.libraryScroll = window.scrollY;
+      state.folderPath = path;
+      state.albumId = null;
+      state.artistId = null;
+      state.libraryMode = 'folders';
+      state.view = 'library';
+      syncHash();
+      render();
+      window.scrollTo(0, 0);
+      return;
+    }
+    case 'folder-back': {
+      state.folderPath = null;
+      state.libraryMode = 'folders';
+      state.view = 'library';
+      syncHash(true);
+      render();
+      window.scrollTo(0, state.libraryScroll || 0);
+      return;
+    }
     case 'open-track-duplicates':
       closeDrawer();
       state.albumId = null;
       state.artistId = null;
+      state.folderPath = null;
       state.organizeMode = 'duplicates';
       state.view = 'organize';
       syncHash();
@@ -4848,6 +5815,7 @@ async function runAction(action, el, event) {
       state.libraryScroll = window.scrollY;
       state.albumId = id;
       state.artistId = null;
+      state.folderPath = null;
       state.view = 'library';
       syncHash();
       render();
@@ -4858,6 +5826,7 @@ async function runAction(action, el, event) {
     case 'back-library': {
       state.albumId = null;
       state.artistId = null;
+      state.folderPath = null;
       state.libraryScroll = state.libraryScroll || 0;
       if (state.view !== 'library') state.view = 'library';
       syncHash(true);
@@ -4924,6 +5893,110 @@ async function runAction(action, el, event) {
     case 'close-inspector':
       closeDrawer();
       return;
+    case 'queue-activate': {
+      const record = (state.player.queues || []).find((queue) => queue.id === el.dataset.queueId);
+      if (!record) return;
+      syncActiveQueuePosition();
+      if (state.player.activeQueueId === record.id && state.player.track) {
+        playerToggle();
+        renderQueuePanel();
+        return;
+      }
+      playQueueRecord(record, null, true);
+      return;
+    }
+    case 'queue-play-index': {
+      const record = (state.player.queues || []).find((queue) => queue.id === el.dataset.queueId);
+      if (!record) return;
+      const index = Number(el.dataset.index);
+      if (state.player.activeQueueId === record.id && state.player.track && state.player.index === index) {
+        playerToggle();
+        return;
+      }
+      playQueueRecord(record, index, true, 0);
+      return;
+    }
+    case 'queue-remove-track': {
+      const record = (state.player.queues || []).find((queue) => queue.id === el.dataset.queueId);
+      if (!record) return;
+      const index = Number(el.dataset.index);
+      if (!Number.isInteger(index) || index < 0 || index >= record.paths.length) return;
+      const p = state.player;
+      const wasActive = record.id === p.activeQueueId;
+      const currentPath = p.track ? p.track.path : null;
+      const wasPlaying = p.playing;
+      record.paths.splice(index, 1);
+      if (!record.paths.length) {
+        if (wasActive) stopPlayer();
+        else p.queues = p.queues.filter((queue) => queue.id !== record.id);
+        renderQueuePanel();
+        persistPlayerState(true);
+        return;
+      }
+      if (wasActive) {
+        const allValid = record.paths.every((path) => state.trackMap.has(path));
+        if (currentPath && record.paths.includes(currentPath) && allValid) {
+          const tracks = record.paths.map((path) => state.trackMap.get(path));
+          const newIndex = record.paths.indexOf(currentPath);
+          p.queue = tracks;
+          p.index = newIndex;
+          p.track = tracks[newIndex] || p.track;
+          record.index = newIndex;
+          updatePlayerUI();
+          updatePlayIndicators();
+          updateWaveUI();
+          renderQueuePanel();
+          persistPlayerState(true);
+          return;
+        }
+        if (currentPath && record.paths.includes(currentPath)) {
+          const newIndex = record.paths.indexOf(currentPath);
+          record.currentTime = p.currentTime;
+          playQueueRecord(record, newIndex, wasPlaying, p.currentTime);
+          return;
+        }
+        const newIndex = Math.min(index, record.paths.length - 1);
+        record.index = newIndex;
+        record.currentTime = 0;
+        playQueueRecord(record, newIndex, wasPlaying, 0);
+        return;
+      }
+      renderQueuePanel();
+      persistPlayerState(true);
+      return;
+    }
+    case 'queue-rename-start': {
+      const record = (state.player.queues || []).find((queue) => queue.id === el.dataset.queueId);
+      if (!record) return;
+      state.queueRenamingId = record.id;
+      state.queueRenameDraft = record.name;
+      renderQueuePanel();
+      const input = $('#queue-rename-input');
+      if (input) { input.focus(); input.select(); }
+      return;
+    }
+    case 'queue-rename-cancel':
+      state.queueRenamingId = null;
+      state.queueRenameDraft = '';
+      renderQueuePanel();
+      return;
+    case 'queue-delete': {
+      const record = (state.player.queues || []).find((queue) => queue.id === el.dataset.queueId);
+      if (!record) return;
+      const activeWillStop = record.id === state.player.activeQueueId && Boolean(state.player.track);
+      const prompt = `Xóa hàng đợi “${record.name}”?${activeWillStop ? ' Nhạc đang phát sẽ dừng.' : ''}`;
+      if (!confirm(prompt)) return;
+      if (record.id === state.player.activeQueueId) stopPlayer();
+      state.player.queues = state.player.queues.filter((queue) => queue.id !== record.id);
+      if (state.queueRenamingId === record.id) {
+        state.queueRenamingId = null;
+        state.queueRenameDraft = '';
+      }
+      renderQueuePanel();
+      persistPlayerState(true);
+      toast('Đã xóa hàng đợi.', 'ok');
+      return;
+    }
     case 'player-toggle':
       playerToggle();
       return;
@@ -4965,6 +6038,18 @@ async function runAction(action, el, event) {
       state.drawerTab = el.dataset.tab;
       if (state.metadataEditing) resetMetadataEditorState();
       if (state.renameEditing) resetRenameState();
+      renderDrawerBody();
+      if (state.drawerTab === 'audio' && state.trackPath) {
+        const needsLoad = state.trackAnalysisPath !== state.trackPath
+          || (!state.trackAnalysis && !state.trackAnalysisLoading && !state.trackAnalysisError);
+        if (needsLoad) await loadTrackAnalysis(state.trackPath);
+      }
+      return;
+    case 'reload-track-analysis':
+      if (state.trackPath) await loadTrackAnalysis(state.trackPath, true);
+      return;
+    case 'set-spectrogram-channel':
+      state.spectrogramChannel = ['left', 'right'].includes(el.dataset.channel) ? el.dataset.channel : 'all';
       renderDrawerBody();
       return;
     case 'edit-metadata':
@@ -5412,6 +6497,18 @@ function bindEvents() {
       playArtistTrack(artistId, Number(indexRaw));
       return;
     }
+    const playFolderBtn = target.closest('[data-play-folder]');
+    if (playFolderBtn) {
+      event.preventDefault();
+      playFolder(playFolderBtn.dataset.playFolder || '');
+      return;
+    }
+    const playFolderTrackEl = target.closest('[data-play-folder-track]');
+    if (playFolderTrackEl && !target.closest('.row-more')) {
+      event.preventDefault();
+      playFolderTrack(Number(playFolderTrackEl.dataset.playFolderTrack));
+      return;
+    }
     const playSongEl = target.closest('[data-play-song]');
     if (playSongEl && !target.closest('.row-more')) {
       event.preventDefault();
@@ -5456,8 +6553,8 @@ function bindEvents() {
       const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
       const p = state.player;
       if (!p.track || p.track.path !== track.path) {
-        const { queue, index } = queueForTrack(track);
-        playerStart(queue, index);
+        const { queue, index, queueKey, queueName } = queueForTrack(track);
+        playerStart(queue, index, { queueKey, queueName });
       }
       seekPlayer(ratio);
       return;
@@ -5541,14 +6638,17 @@ function bindEvents() {
       state.librarySearch = value;
       state.libraryUnassignedLimit = 12;
       state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
+      state.libraryFolderLimit = LAZY_PAGE_SIZE.folders;
       state.libraryListLimit = LAZY_PAGE_SIZE.songs;
-      if (state.view === 'library' && !state.albumId && !state.artistId) renderLibraryContent();
+      if (state.view === 'library' && !state.albumId && !state.artistId && state.folderPath === null) renderLibraryContent();
     } else if (id === 'drawer-picker-search') {
       state.drawerPickerSearch = value;
       const results = $('#drawer-picker-results');
       if (results) results.innerHTML = drawerPickerResultsHtml();
     } else if (id === 'rename-input') {
       state.renameDraft = value;
+    } else if (id === 'queue-rename-input') {
+      state.queueRenameDraft = value;
     } else if (id === 'quality-search') {
       state.qualitySearch = value;
       state.qualityLimit = 100;
@@ -5571,6 +6671,7 @@ function bindEvents() {
     } else if (id === 'player-volume') {
       state.player.volume = Number(value);
       if (state.player.audio) state.player.audio.volume = Math.max(0, Math.min(1, state.player.volume / 100));
+      schedulePlayerPersist();
     } else if (id === 'settings-server-url') {
       ensureSettingsDraft().server_url = value;
     } else if (id === 'settings-username') {
@@ -5595,8 +6696,9 @@ function bindEvents() {
       state.libraryFilter = event.target.value || 'all';
       state.libraryUnassignedLimit = 12;
       state.libraryAlbumLimit = LAZY_PAGE_SIZE.albums;
+      state.libraryFolderLimit = LAZY_PAGE_SIZE.folders;
       state.libraryListLimit = LAZY_PAGE_SIZE.songs;
-      if (state.view === 'library' && !state.albumId && !state.artistId) renderLibraryContent();
+      if (state.view === 'library' && !state.albumId && !state.artistId && state.folderPath === null) renderLibraryContent();
     } else if (id === 'library-sort-select') {
       const sort = event.target.value;
       if (['az', 'za', 'recent'].includes(sort)) {
@@ -5622,6 +6724,11 @@ function bindEvents() {
     if (event.target.id === 'rename-form') {
       event.preventDefault();
       await saveRename();
+      return;
+    }
+    if (event.target.id === 'queue-rename-form') {
+      event.preventDefault();
+      saveQueueRename();
       return;
     }
     if (event.target.id !== 'organize-form') return;
@@ -5677,6 +6784,7 @@ async function init() {
     renderFatal(e);
     return;
   }
+  restorePlayerState();
   applyLocationHash();
   updatePlayerUI();
   updatePlayIndicators();

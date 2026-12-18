@@ -99,18 +99,28 @@ def analyze_audio_file(filepath):
     result['filepath'] = str(Path(filepath).resolve())
     return result
 
-def generate_spectrogram_image(filepath, output_png_path):
+def generate_spectrogram_image(filepath, output_png_path, channel='all'):
     p = Path(filepath)
     out_p = Path(output_png_path)
     out_p.parent.mkdir(parents=True, exist_ok=True)
-    
-    cmd = [
-        'ffmpeg', '-y',
-        '-i', str(p),
-        '-lavfi', 'showspectrumpic=s=1200x500:legend=1:color=intensity',
-        '-frames:v', '1',
-        str(out_p)
-    ]
+    channel = channel if channel in ('all', 'left', 'right') else 'all'
+
+    cmd = ['ffmpeg', '-nostdin', '-y', '-v', 'error', '-i', str(p)]
+    if channel == 'all':
+        cmd += [
+            '-lavfi', 'showspectrumpic=s=1200x500:legend=1:color=intensity',
+            '-frames:v', '1',
+            str(out_p),
+        ]
+    else:
+        source_channel = 'c0' if channel == 'left' else 'c1'
+        cmd += [
+            '-filter_complex',
+            f'[0:a:0]pan=mono|c0={source_channel},'
+            'showspectrumpic=s=1200x500:legend=1:color=intensity[v]',
+            '-map', '[v]', '-frames:v', '1',
+            str(out_p),
+        ]
     res = subprocess.run(cmd, capture_output=True, timeout=30)
     return out_p.exists()
 

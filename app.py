@@ -18,6 +18,7 @@ from pydantic import BaseModel
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from core.analyzer import analyze_audio_file, generate_spectrogram_image
+from core.audio_analysis import get_album_gain, get_audio_analysis
 from core.dedup import scan_duplicates
 from core.fingerprint import compare_audio_files, get_audio_fingerprint
 from core.library import scan_library
@@ -222,16 +223,55 @@ def get_track(filepath: str):
 # Media helpers
 # ---------------------------------------------------------------------------
 @app.get('/api/spectrogram')
-def get_spectrogram(filepath: str):
+def get_spectrogram(filepath: str, channel: str = 'all'):
+    if channel not in ('all', 'left', 'right'):
+        raise HTTPException(status_code=400, detail='Kênh phổ tần không hợp lệ.')
     p = audio_path(filepath)
     from core.audio_scoring.tools import file_hash
-    out_png = SPECTROGRAM_CACHE / f'spec_v3_{file_hash(p)}.png'
+    out_png = SPECTROGRAM_CACHE / f'spec_v4_{file_hash(p)}_{channel}.png'
     if not out_png.exists():
-        success = generate_spectrogram_image(str(p), str(out_png))
+        success = generate_spectrogram_image(str(p), str(out_png), channel=channel)
         if not success or not out_png.exists():
             raise HTTPException(status_code=500, detail='Không thể tạo biểu đồ spectrogram')
     return FileResponse(out_png, media_type='image/png',
                         headers={'Cache-Control': 'private, max-age=3600'})
+
+
+@app.get('/api/audio-analysis')
+def get_detailed_audio_analysis(filepath: str, refresh: bool = False):
+    p = audio_path(filepath)
+    try:
+        data = get_audio_analysis(p, ROOT_DIR, CACHE_DIR / 'audio_analysis.sqlite', refresh=refresh)
+        try:
+            relative = str(p.relative_to(ROOT_DIR.resolve()))
+            snapshot = library_snapshot()
+            album = next((item for item in snapshot.get('albums', [])
+                          if relative in item.get('track_paths', [])), None)
+            if album and len(album.get('track_paths', [])) > 1:
+                album_files = [ROOT_DIR / item for item in album['track_paths']
+                               if (ROOT_DIR / item).is_file()]
+                measurement = get_album_gain(album_files, CACHE_DIR / 'audio_analysis.sqlite')
+                if measurement and measurement.get('available'):
+                    gain = data.setdefault('gain', {})
+                    album_gain = measurement.get('album_gain_db')
+                    gain['album_gain_db'] = album_gain
+                    gain['album_loudness_lufs'] = measurement.get('album_loudness_lufs')
+                    gain['album_track_count'] = len(album_files)
+                    true_peak = data.get('true_peak_dbtp')
+                    if true_peak is not None and album_gain is not None:
+                        gain['after_album_gain_dbtp'] = round(float(true_peak) + float(album_gain), 2)
+                data['album'] = {
+                    'id': album.get('id'),
+                    'album': album.get('album'),
+                    'album_artist': album.get('album_artist'),
+                    'track_count': len(album_files),
+                }
+        except Exception:
+            # Album context is optional; detailed track analysis must still return.
+            pass
+        return data
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f'Không phân tích được âm thanh: {exc}')
 
 
 @app.get('/api/cover')

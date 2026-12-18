@@ -48,6 +48,10 @@
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l3 2"></path></svg>
                     <span>Lịch sử</span>
                 </button>
+                <button class="topbar-link" id="queue-button" type="button" data-panel="queue" title="Hàng đợi" aria-label="Hàng đợi">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h11M4 12h11M4 17h7"></path><path d="M18 12v7l4-3.5z" fill="currentColor" stroke="none"></path></svg>
+                    <span>Hàng đợi</span>
+                </button>
                 <button class="icon-btn" id="theme-toggle" type="button" aria-label="Chuyển giao diện sáng/tối" title="Chuyển giao diện sáng/tối">
                     <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>
                     <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15.5A8.5 8.5 0 1 1 8.5 4a7 7 0 0 0 11.5 11.5z"></path></svg>
@@ -102,6 +106,9 @@
             </div>
         </div>
         <div class="player-right">
+            <button class="player-icon-btn" id="player-queue-btn" type="button" data-panel="queue" aria-label="Hàng đợi" title="Hàng đợi">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h11M4 12h11M4 17h7"></path><path d="M18 12v7l4-3.5z" fill="currentColor" stroke="none"></path></svg>
+            </button>
             <button class="topbar-link" id="player-details-btn" type="button" data-action="player-details" title="Mở chi tiết kỹ thuật bài đang phát">Chi tiết</button>
             <label class="player-volume" title="Âm lượng">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4h3l4 3V7L7 10z"></path><path d="M15 9a4 4 0 0 1 0 6"></path><path d="M17.5 6.5a8 8 0 0 1 0 11"></path></svg>
@@ -123,6 +130,20 @@
             </button>
         </div>
         <div class="side-body" id="history-body"></div>
+    </aside>
+
+    <!-- Multiple queues panel -->
+    <aside class="side-panel queue-panel" id="panel-queue" aria-label="Hàng đợi" aria-hidden="true">
+        <div class="side-head">
+            <div>
+                <h2>Hàng đợi</h2>
+                <p class="muted">Tối đa 20 hàng đợi · giữ nguyên vị trí</p>
+            </div>
+            <button class="icon-btn" type="button" data-close-panel aria-label="Đóng hàng đợi">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+            </button>
+        </div>
+        <div class="side-body" id="queue-body"></div>
     </aside>
 
     <!-- Shared confirmation modal (organize apply) -->
